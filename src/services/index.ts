@@ -3,6 +3,7 @@ export * from "./crypto";
 export * from "./docker";
 export * from "./health";
 export * from "./job-processor";
+export * from "./logger";
 export * from "./rate-limiter";
 export * from "./running-job-registry";
 export * from "./semaphore";

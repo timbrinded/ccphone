@@ -395,7 +395,7 @@
       "Test: Make request, verify logs include correlation_id",
       "Test: Verify timestamp in ISO8601 format"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "observability",

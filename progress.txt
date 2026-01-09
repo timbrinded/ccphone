@@ -1860,3 +1860,74 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - For custom retry behavior, use `Effect.retry` with `isTransientError` as the predicate
 - Connection errors to Docker daemon will retry automatically (good for daemon restarts)
 - Image pull failures (404) will fail fast without wasting time on retries
+
+---
+
+## 2026-01-09 - Structured JSON Logging with Request Correlation
+
+### Feature: Configure structured JSON logging with request correlation
+
+**Files created:**
+- `src/services/logger.ts` - LoggerService with custom JSON logger and correlation ID support
+- `src/middleware/request-correlation.ts` - Request correlation middleware for HTTP handlers
+- `test/services/logger.spec.ts` - Comprehensive test suite (17 tests)
+- `test/middleware/request-correlation.spec.ts` - Test suite for correlation middleware (12 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for logger module
+- `src/middleware/index.ts` - Added exports for request-correlation middleware
+
+**Implementation details:**
+- `JsonLogger` - Custom Effect Logger.make() that outputs structured JSON
+- JSON format includes:
+  - `timestamp` - ISO8601 format (e.g., "2026-01-09T14:30:00.000Z")
+  - `level` - Log level string (INFO, WARN, ERROR, DEBUG, TRACE, FATAL)
+  - `message` - Log message
+  - `correlation_id` - Request correlation ID (when annotated)
+  - `fiber_id` - Effect fiber identifier
+  - `annotations` - Additional key/value metadata
+  - `spans` - Timing spans (when using Effect.withLogSpan)
+  - `cause` - Error cause (when present)
+- `CorrelationId` - FiberRef for storing correlation ID in fiber context
+- `withCorrelationId(id, effect)` - Sets correlation ID for an effect scope
+- `getCorrelationId` - Retrieves current correlation ID from fiber context
+- `LoggerService` - Effect.Service with info/warn/error/debug methods that auto-inject correlation ID
+- `correlatedRequest(headers, effect)` - Middleware that extracts/generates correlation ID and annotates logs
+
+**Request correlation middleware:**
+- `CORRELATION_ID_HEADER = "X-Correlation-ID"` - Header name for client-provided IDs
+- `extractOrGenerateCorrelationId(headers)` - Uses existing header or generates UUID v4
+- `withRequestCorrelation(headers, effect)` - Sets correlation ID in fiber context
+- `correlatedRequest(headers, effect)` - Full middleware that sets context AND annotates logs
+
+**Tests verify:**
+1. JSON output format is valid
+2. Timestamp is in ISO8601 format
+3. Log levels are correctly named (INFO, WARN, ERROR)
+4. correlation_id is extracted from annotations
+5. Additional annotations are preserved in annotations field
+6. fiber_id is included in logs
+7. generateCorrelationId returns valid UUID v4 format
+8. generateCorrelationId returns unique values
+9. withCorrelationId sets correlation ID in fiber context
+10. Correlation ID propagates to nested effects
+11. getCorrelationId returns undefined when not set
+12. LoggerService methods log with correlation_id
+13. LoggerService supports extra annotations
+14. Uses "none" when correlation_id not set
+15. Correlation middleware extracts ID from headers
+16. Correlation middleware generates ID when header missing
+17. Same correlation_id used for all logs in a request scope
+
+**Next steps:**
+- Create GET /health endpoint with component status (observability)
+- Implement Prometheus metrics endpoint (observability)
+- Add request/response logging middleware (observability)
+
+**Notes for next developer:**
+- Use `JsonLoggerLive` layer to enable JSON logging: `Effect.provide(JsonLoggerLive)`
+- Use `correlatedRequest(req.headers, handler)` to wrap HTTP request handlers
+- Use `withCorrelationId(id, effect)` for non-HTTP contexts needing correlation
+- The `LoggerService` automatically includes correlation_id from fiber context
+- Client can pass `X-Correlation-ID` header for distributed tracing across services
+- `getCorrelationId` returns `string | undefined` - handle undefined case appropriately

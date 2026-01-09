@@ -15,6 +15,13 @@ export {
 } from "./rate-limit";
 
 export {
+  correlatedRequest,
+  extractOrGenerateCorrelationId,
+  withRequestCorrelation,
+  CORRELATION_ID_HEADER,
+} from "./request-correlation";
+
+export {
   ShutdownMiddleware,
   ShutdownMiddlewareLive,
   ShutdownError,
