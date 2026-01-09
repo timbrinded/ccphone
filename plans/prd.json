@@ -44,7 +44,7 @@
       "Run migration against test database, verify table exists with correct columns",
       "Query sqlite_master, verify api_keys table schema matches definition"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
