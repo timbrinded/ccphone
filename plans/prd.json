@@ -135,7 +135,7 @@
       "Test: Schema.decodeUnknown with valid job object succeeds",
       "Test: Schema.decodeUnknown with invalid status fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

@@ -432,3 +432,76 @@ The built-in URL constructor handles all edge cases: ports, query params, fragme
 - The `HttpsUrl` branded type ensures compile-time safety for callback URLs
 - Import from `src/schemas` which re-exports all schema types
 - The PRD timeout range (10-600s) is enforced - 10s min prevents tight loops, 600s max prevents hanging jobs
+
+---
+
+## 2026-01-09 - Job Schema Definition
+
+### Feature: Define Job schema with all required fields using @effect/schema
+
+**Files created:**
+- `src/schemas/job.ts` - Job schema with JobId branded type and JobStatus enum
+- `test/schemas/job.spec.ts` - Comprehensive test suite (27 tests)
+
+**Files modified:**
+- `src/schemas/index.ts` - Added export for job schema
+
+**Implementation details:**
+- `JobIdSchema` - Branded UUID v4 type for compile-time safety
+  - Validates UUID v4 format with regex (version 4 byte, variant byte)
+  - Prevents accidental use of plain strings as job IDs
+- `JobStatusSchema` - Literal union type for all 6 job states
+  - QUEUED: Job submitted, waiting in queue
+  - RUNNING: Job actively executing in container
+  - COMPLETED: Successful execution with result
+  - FAILED: Execution error (non-timeout)
+  - CANCELLED: Manually cancelled by user
+  - TIMED_OUT: Exceeded timeout_seconds limit
+- `JobStatus` constant object for convenient status access
+- `JobSchema` - Full job record with all fields:
+  - `id` (JobId), `status` (JobStatus), `prompt`, `timeout_seconds`
+  - `callback_url` (nullable HttpsUrl), `api_key_id` (FK)
+  - `created_at`, `started_at`, `completed_at` (timestamps as integers)
+  - `error`, `result` (nullable strings)
+- `JobCreateSchema` - Subset for job creation input
+
+**Design decisions:**
+- UUID v4 validated via regex rather than external library (simpler, no deps)
+- Timestamps stored as Unix milliseconds (integers) for SQLite compatibility
+- Nullable fields use `Schema.NullOr()` pattern for explicit null handling
+- JobCreate omits auto-generated fields (id, timestamps, status)
+- Reused HttpsUrl branded type from job-input (maintains consistency)
+
+**Tests verify:**
+1. Valid UUID v4 accepted
+2. Invalid UUID formats rejected (v1, no hyphens, wrong format)
+3. All 6 job statuses accepted
+4. Invalid/lowercase statuses rejected
+5. JobStatus constants match schema values
+6. Complete job object decodes successfully
+7. Job with all nullable fields populated is valid
+8. Failed job with error field is valid
+9. Invalid status in job object fails
+10. Invalid job ID in job object fails
+11. Missing required fields fail
+12. HTTP callback URLs rejected (HTTPS only)
+13. HTTPS callback URLs with query params accepted
+14. Non-integer timeout_seconds fails
+15. Non-integer timestamps fail
+16. JobCreate validates prompt non-empty
+17. JobCreate validates required api_key_id
+18. Effect-based decode returns success for valid input
+19. Effect-based decode returns failure for invalid input
+
+**Next steps:**
+- Create SQLite schema for jobs table with foreign key to api_keys (functional)
+- Implement JobRepository service for CRUD operations (functional)
+- Configure Docker container security defaults in DockerService (security)
+
+**Notes for next developer:**
+- Use `decodeJob(unknownValue)` in Effect pipelines for full job validation
+- Use `decodeJobSync(value)` in synchronous contexts (will throw)
+- The `JobId` branded type prevents mixing up job IDs with other UUIDs
+- JobStatus constant object allows `JobStatus.QUEUED` instead of string literals
+- When testing schemas, cast test data to `unknown` to simulate real-world decoding
+- Compare branded string values with `String(result.field)` to avoid type errors
