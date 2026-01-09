@@ -13,6 +13,11 @@ import {
 import { JobRepository, JobRepositoryError } from "../repositories/job";
 import { JobInputSchema, JOB_INPUT_LIMITS } from "../schemas/job-input";
 import { JobStatus } from "../schemas/job";
+import {
+  DockerService,
+  type DockerError,
+} from "../services/docker";
+import { RunningJobRegistry } from "../services/running-job-registry";
 
 /**
  * Request schema for POST /api/v1/jobs
@@ -183,6 +188,21 @@ export class JobNotCompletedError {
 export class InvalidQueryParamError {
   readonly _tag = "InvalidQueryParamError";
   constructor(readonly message: string) {}
+}
+
+/**
+ * Error for attempting to cancel a job that cannot be cancelled (400)
+ * Jobs in terminal states (COMPLETED, FAILED, CANCELLED, TIMED_OUT) cannot be cancelled.
+ */
+export class JobCannotCancelError {
+  readonly _tag = "JobCannotCancelError";
+  constructor(
+    readonly jobId: string,
+    readonly status: string
+  ) {}
+  get message(): string {
+    return `Cannot cancel job in ${this.status} state: ${this.jobId}`;
+  }
 }
 
 /**
@@ -666,6 +686,185 @@ const handleGetResultErrors = <A>(
   );
 
 /**
+ * Response schema for DELETE /api/v1/jobs/:id
+ */
+interface CancelJobResponse {
+  id: string;
+  status: string;
+}
+
+/**
+ * Check if a status is terminal (cannot be cancelled)
+ */
+const isTerminalStatus = (status: string): boolean =>
+  status === JobStatus.COMPLETED ||
+  status === JobStatus.FAILED ||
+  status === JobStatus.CANCELLED ||
+  status === JobStatus.TIMED_OUT;
+
+/**
+ * Handler for DELETE /api/v1/jobs/:id
+ * Cancels a job - updates QUEUED to CANCELLED, stops container for RUNNING jobs
+ */
+const cancelJobHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    // Get authenticated context
+    const authCtx = yield* AuthContext;
+    const apiKeyRecord = authCtx.apiKeyRecord;
+
+    // Find job by ID
+    const jobRepo = yield* JobRepository;
+    const maybeJob = yield* jobRepo.findById(jobId);
+
+    // Check if job exists
+    if (Option.isNone(maybeJob)) {
+      return yield* Effect.fail(new JobNotFoundError(jobId));
+    }
+
+    const job = maybeJob.value;
+
+    // Check if job belongs to authenticated API key
+    if (job.apiKeyId !== apiKeyRecord.id) {
+      return yield* Effect.fail(new JobForbiddenError(jobId));
+    }
+
+    // Check if job is in a terminal state (cannot cancel)
+    if (isTerminalStatus(job.status)) {
+      return yield* Effect.fail(new JobCannotCancelError(jobId, job.status));
+    }
+
+    // Handle based on current status
+    if (job.status === JobStatus.RUNNING) {
+      // For RUNNING jobs, try to stop the container
+      const registry = yield* RunningJobRegistry;
+      const maybeContainerId = yield* registry.getContainerId(jobId);
+
+      if (Option.isSome(maybeContainerId)) {
+        const dockerService = yield* DockerService;
+        // Stop the container - fire and forget, don't fail if container already stopped
+        yield* dockerService.stopContainer(maybeContainerId.value, 5).pipe(
+          Effect.catchAll(() => Effect.void)
+        );
+        // Unregister from the running job registry
+        yield* registry.unregister(jobId);
+      }
+    }
+
+    // Update job status to CANCELLED
+    yield* jobRepo.updateStatus(jobId, JobStatus.CANCELLED);
+
+    // Return the updated status
+    const response: CancelJobResponse = {
+      id: jobId,
+      status: JobStatus.CANCELLED,
+    };
+
+    return yield* HttpServerResponse.json(response, { status: 200 });
+  });
+
+/**
+ * Wrap cancel job handler with authentication and rate limiting
+ */
+const authenticatedCancelJobHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    const authMiddleware = yield* AuthMiddleware;
+    const rateLimitMiddleware = yield* RateLimitMiddleware;
+
+    // Get Authorization header from request
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const authHeader = request.headers["authorization"] ?? null;
+
+    // Authenticate
+    const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+    // Check rate limit
+    yield* rateLimitMiddleware.checkRateLimit(
+      authCtx.apiKeyRecord.id,
+      authCtx.apiKeyRecord.rateLimit
+    );
+
+    // Execute handler with AuthContext provided
+    return yield* cancelJobHandler(jobId).pipe(
+      Effect.provideService(AuthContext, authCtx)
+    );
+  });
+
+/**
+ * Error handler for DELETE endpoints - includes JobCannotCancelError
+ */
+const handleDeleteErrors = <A>(
+  effect: Effect.Effect<
+    A,
+    | AuthError
+    | RateLimitError
+    | JobRepositoryError
+    | JobNotFoundError
+    | JobForbiddenError
+    | JobCannotCancelError
+    | DockerError
+    | import("@effect/platform/HttpBody").HttpBodyError,
+    any
+  >
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      AuthError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, code: e.code } satisfies ErrorResponse,
+          { status: 401 }
+        ),
+      RateLimitError: (e) =>
+        HttpServerResponse.json(
+          { error: "Too many requests" } satisfies ErrorResponse,
+          {
+            status: 429,
+            headers: { "Retry-After": String(e.retryAfterSeconds) },
+          }
+        ),
+      JobRepositoryError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      JobNotFoundError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 404 }
+        ),
+      JobForbiddenError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 403 }
+        ),
+      JobCannotCancelError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, status: e.status } satisfies ErrorResponse & { status: string },
+          { status: 400 }
+        ),
+      DockerConnectionError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      DockerContainerError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      DockerApiError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      HttpBodyError: (_e) =>
+        HttpServerResponse.json(
+          { error: "Internal error" } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+    })
+  );
+
+/**
  * Jobs router with all job endpoints
  */
 export const jobsRouter = HttpRouter.empty.pipe(
@@ -696,6 +895,15 @@ export const jobsRouter = HttpRouter.empty.pipe(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const url = new URL(request.url, "http://localhost");
       return yield* handleListJobsErrors(authenticatedListJobsHandler(url));
+    })
+  ),
+  // DELETE /api/v1/jobs/:id - Cancel a job
+  HttpRouter.del(
+    "/api/v1/jobs/:id",
+    Effect.gen(function* () {
+      const routeContext = yield* RouteContext;
+      const jobId = routeContext.params.id!;
+      return yield* handleDeleteErrors(authenticatedCancelJobHandler(jobId));
     })
   )
 );

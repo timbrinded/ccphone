@@ -242,7 +242,7 @@
       "Test: DELETE completed job returns 400 (cannot cancel)",
       "Test: DELETE running job stops container and returns CANCELLED"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

@@ -999,3 +999,60 @@ With `AutoRemove=true`, containers are deleted immediately after exit. Log retri
 - `DOCKER_RESOURCE_LIMITS` constant is exported for reference in tests
 - Log retrieval strips Docker's 8-byte frame headers from output
 - 404 responses on stop/remove are treated as success (container already gone due to AutoRemove)
+
+---
+
+## 2026-01-09 - DELETE /api/v1/jobs/:id Endpoint
+
+### Feature: Create DELETE /api/v1/jobs/:id endpoint for job cancellation
+
+**Files created:**
+- `src/services/running-job-registry.ts` - In-memory registry for tracking running jobs → container IDs
+
+**Files modified:**
+- `src/services/index.ts` - Added export for RunningJobRegistry
+- `src/routes/jobs.ts` - Added cancelJobHandler, authenticatedCancelJobHandler, handleDeleteErrors, and DELETE route
+- `test/routes/jobs.spec.ts` - Added comprehensive test suite (9 tests)
+
+**Implementation details:**
+- `RunningJobRegistry` is an Effect.Service with Ref<Map> for thread-safe in-memory storage
+- Tracks job ID → container ID mappings for running jobs
+- Methods: `register`, `unregister`, `getContainerId`, `getAllRunning`
+- `JobCannotCancelError` - New error class for attempting to cancel terminal jobs (400 response)
+- Cancel logic:
+  - QUEUED jobs: Update status to CANCELLED immediately
+  - RUNNING jobs: Look up container ID in registry, stop container via DockerService, then update status
+  - Terminal jobs (COMPLETED, FAILED, CANCELLED, TIMED_OUT): Return 400 error
+- Route registered as `HttpRouter.del("/api/v1/jobs/:id", ...)`
+- Container stop uses 5-second timeout with graceful error handling
+
+**Why RunningJobRegistry?**
+The DELETE endpoint needs to stop Docker containers for RUNNING jobs. Since the JobProcessor isn't implemented yet, we need a way to track job→container mappings. The registry:
+1. Will be populated by JobProcessor when it starts executing a job
+2. Will be queried by DELETE to find the container to stop
+3. Is in-memory (volatile) - acceptable since StartupService handles orphaned jobs on restart
+
+**Tests verify:**
+1. DELETE queued job returns status=CANCELLED
+2. DELETE completed job returns 400 (cannot cancel)
+3. DELETE failed job returns 400 (cannot cancel)
+4. DELETE already cancelled job returns 400
+5. DELETE timed_out job returns 400 (cannot cancel)
+6. DELETE running job unregisters from registry and returns CANCELLED
+7. DELETE non-existent job returns 404
+8. DELETE job belonging to different API key returns 403
+9. DELETE without authentication returns 401
+
+**Next steps:**
+- Implement webhook callback on job completion (functional)
+- Build Claude Code command construction for non-interactive mode (functional)
+- Implement Semaphore service for concurrency control (performance)
+- Build job processor worker with timeout handling (performance)
+
+**Notes for next developer:**
+- RunningJobRegistry has no dependencies - use `RunningJobRegistryLive` directly
+- The registry is volatile - mappings are lost on restart (by design)
+- JobProcessor (when implemented) should call `registry.register(jobId, containerId)` when starting a job
+- JobProcessor should call `registry.unregister(jobId)` when job completes
+- The DELETE handler gracefully handles missing container registrations (job might have been started but container already exited)
+- Use `JobCannotCancelError` for terminal states - it includes the current status in the error message
