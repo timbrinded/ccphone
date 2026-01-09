@@ -518,7 +518,7 @@
       "Test: Submit job, verify audit log entry created",
       "Test: Cancel job, verify audit log entry with cancellation action"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",

@@ -1,3 +1,4 @@
+export * from "./audit";
 export * from "./claude-command";
 export * from "./crypto";
 export * from "./docker";

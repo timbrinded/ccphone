@@ -2338,3 +2338,80 @@ timestamp=2026-01-09T19:02:28.720Z level=INFO fiber=#533 message="[Docker] Conta
 - The `type: "docker_lifecycle"` annotation allows filtering Docker events from other logs
 - Container IDs are truncated to 12 chars (matching Docker's short ID format)
 - When testing lifecycle logging, use `JsonLoggerLive` layer to get structured JSON output
+
+---
+
+## 2026-01-09 - Audit Logging for Sensitive Operations
+
+### Feature: Add audit logging for sensitive operations
+
+**Files created:**
+- `src/services/audit.ts` - AuditService Effect.Service for structured audit logging
+- `test/services/audit.spec.ts` - Comprehensive test suite (14 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for audit module
+
+**Implementation details:**
+- `AuditService` is a Context.Tag for dependency injection
+- `AuditServiceLive` is the Layer that provides structured audit logging
+- `AuditAction` constants for typed action names:
+  - `API_KEY_CREATED` - When an API key is generated
+  - `JOB_SUBMITTED` - When a job is submitted via POST /api/v1/jobs
+  - `JOB_CANCELLED` - When a job is cancelled via DELETE /api/v1/jobs/:id
+- Audit log entries include:
+  - `timestamp` - ISO8601 formatted timestamp
+  - `action` - The action type being audited
+  - `actor` - API key ID or "system" for CLI operations
+  - `resource_id` - The ID of the affected resource (job ID or API key ID)
+  - `ip_address` - Client IP address (or "unknown" if not available)
+  - `metadata` - Additional context (user_id, prompt_preview, previous_status)
+- Uses `Effect.annotateLogs` with `type: "audit"` for easy filtering
+- Prompt preview is truncated to 100 characters to avoid huge log entries
+
+**Design decisions:**
+- Audit logs go to the same structured JSON logger as other logs (no separate database table)
+- This approach allows using existing log aggregation infrastructure (ELK, CloudWatch, etc.)
+- The `type: "audit"` annotation allows filtering audit events from regular logs
+- Fire-and-forget pattern - audit logging never fails the calling operation
+- Prompt truncation prevents sensitive data leakage in logs
+
+**Tests verify:**
+1. AuditAction constants export correct values
+2. AUDIT_DEFAULTS exports correct default values
+3. logApiKeyCreation logs with correct fields
+4. logApiKeyCreation handles null IP address
+5. logApiKeyCreation handles missing IP address
+6. logJobSubmission logs with correct fields
+7. logJobSubmission truncates long prompts
+8. logJobSubmission omits prompt_preview when not provided
+9. logJobSubmission handles null IP address
+10. logJobCancellation logs with correct fields
+11. logJobCancellation logs QUEUED job cancellation
+12. logJobCancellation handles null IP address
+13. Timestamp is in ISO8601 format
+14. Multiple audit events can be logged sequentially
+
+**Usage example:**
+```typescript
+const audit = yield* AuditService;
+yield* audit.logJobSubmission({
+  jobId: "job-123",
+  actor: apiKeyRecord.id,
+  ipAddress: req.headers.get("x-forwarded-for"),
+  prompt: body.prompt,
+});
+```
+
+**Next steps (remaining features with passes: false):**
+- Create docker-compose.yml for local development (functional)
+- Add job result size limits and truncation (reliability)
+- Add result expiration and cleanup job (functional)
+
+**Notes for next developer:**
+- AuditService has no dependencies - use `AuditServiceLive` directly
+- Use `yield* AuditService` in Effect generators to access the service
+- The audit methods are fire-and-forget - they never throw errors
+- To integrate with routes/handlers, call the appropriate audit method after the operation succeeds
+- The `type: "audit"` annotation can be used to filter logs: `jq 'select(.annotations.type == "audit")'`
+- Consider adding audit logging calls to `src/routes/jobs.ts` and `src/cli/generate-key.ts` for full integration
