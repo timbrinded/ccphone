@@ -33,3 +33,41 @@
 - Use `Effect.provide(AppConfigLive)` to inject the config layer
 - All other services should depend on AppConfig via `yield* AppConfig` in generators
 - Consider adding PORT and CORS_ORIGINS to AppConfig for HTTP server setup
+
+---
+
+## 2026-01-09 - ApiKey Branded Type and Validation Schema
+
+### Feature: Create ApiKey branded type and validation schema using @effect/schema
+
+**Files created:**
+- `src/schemas/api-key.ts` - ApiKey branded type with validation
+- `test/schemas/api-key.spec.ts` - Test suite for ApiKey validation
+
+**Implementation details:**
+- ApiKey is a branded string type for compile-time safety
+- Validation rules:
+  - Minimum 32 characters
+  - Only alphanumeric characters (a-z, A-Z, 0-9)
+- Uses `Schema.brand()` to create phantom type that prevents unvalidated strings
+- Exports `decodeApiKey` (Effect-based) and `decodeApiKeySync` (throws on error)
+- ParseError is returned/thrown for invalid input
+
+**Tests verify:**
+1. Valid 32-char alphanumeric key decodes successfully
+2. Valid longer keys (64 chars) also work
+3. Keys shorter than 32 chars fail with ParseError
+4. Keys with special characters (!, @, #, etc.) fail
+5. Keys with spaces fail
+6. Non-string input (numbers, null, undefined) fails
+
+**Next steps:**
+- Implement CryptoService with Argon2 for API key hashing (security)
+- Create SQLite database schema for api_keys table (security)
+- Define Job schema with branded types (functional)
+
+**Notes for next developer:**
+- Use `decodeApiKey(unknownValue)` in Effect pipelines for validation
+- Use `decodeApiKeySync(value)` in synchronous contexts (will throw)
+- The branded type is a compile-time constraint only - at runtime it's just a string
+- When comparing ApiKey values in tests, use `String(apiKey)` to avoid type errors

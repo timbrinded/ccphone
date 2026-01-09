@@ -20,7 +20,7 @@
       "Test: Schema.decodeUnknown with 20-char key fails with ParseError",
       "Test: Schema.decodeUnknown with special characters fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
