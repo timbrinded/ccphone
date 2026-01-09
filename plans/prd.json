@@ -349,7 +349,7 @@
       "Test: With healthy DB, health check passes",
       "Test: With DB file deleted, health check fails after retries"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",

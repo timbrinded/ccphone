@@ -1638,3 +1638,55 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - For testing shutdown behavior, use `initiateShutdown()` instead of sending signals
 - The `awaitShutdown()` method blocks until shutdown completes - useful for tests
 - Database connection closing happens automatically when process exits (not explicitly handled)
+
+---
+
+## 2026-01-09 - Database Connection Health Check with Retry
+
+### Feature: Add database connection health check with retry
+
+**Files created:**
+- `src/services/health.ts` - HealthService Effect.Service with dbHealthCheck method
+- `test/services/health.spec.ts` - Comprehensive test suite (6 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for health module
+
+**Implementation details:**
+- `HealthService` is a Context.Tag for dependency injection
+- `HealthServiceLive` is the Layer that depends on Db
+- `dbHealthCheck()` executes `SELECT 1` to verify database connectivity
+- Returns `ComponentHealth` with:
+  - `status`: "healthy" | "unhealthy"
+  - `latencyMs`: Query execution time in milliseconds
+  - `error`: Optional error message for unhealthy state
+- Retry policy: Exponential backoff with 3 max attempts (100ms, 200ms, 400ms)
+- Uses Effect's `Schedule.exponential` combined with `Schedule.recurs` for retry logic
+- Uses Drizzle's `sql` template literal for raw SQL execution
+- **Never throws** - always returns a ComponentHealth result (fire-and-forget pattern)
+
+**Design decisions:**
+- HealthService returns `Effect<ComponentHealth, never>` - errors are captured in the result, not thrown
+- Retry happens automatically before returning unhealthy status
+- Latency measurement captures total time including retries for unhealthy checks
+- Constants exported via `HEALTH_CHECK_DEFAULTS` for testing and documentation
+
+**Tests verify:**
+1. Returns healthy status with latency when database is accessible
+2. Reports latency as reasonable value (< 1 second for simple query)
+3. Returns unhealthy status when database connection fails
+4. Includes error message when health check fails
+5. Never throws - always returns ComponentHealth result
+6. Default configuration values are correct (3 retries, 100ms base delay)
+
+**Next steps:**
+- Add Docker daemon health check (reliability)
+- Create GET /health endpoint with component status (observability)
+- Implement container cleanup on crash/restart (reliability)
+
+**Notes for next developer:**
+- HealthService depends on Db - compose layers: `HealthServiceLive.pipe(Layer.provide(DbLive))`
+- Use `yield* HealthService` in Effect generators to access the service
+- The `dbHealthCheck()` method is fire-and-forget - check `result.status` instead of catching errors
+- This service is designed to be composed with DockerService for a comprehensive health endpoint
+- The ComponentHealth type is intended to be reused for other component checks (Docker, queue, etc.)
