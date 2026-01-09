@@ -505,3 +505,67 @@ The built-in URL constructor handles all edge cases: ports, query params, fragme
 - JobStatus constant object allows `JobStatus.QUEUED` instead of string literals
 - When testing schemas, cast test data to `unknown` to simulate real-world decoding
 - Compare branded string values with `String(result.field)` to avoid type errors
+
+---
+
+## 2026-01-09 - SQLite Schema for Jobs Table
+
+### Feature: Create SQLite schema for jobs table with foreign key to api_keys
+
+**Files created:**
+- `src/db/migrations/0001_powerful_the_stranger.sql` - Migration for jobs table
+- `test/db/jobs-schema.spec.ts` - Test suite for jobs table (12 tests)
+
+**Files modified:**
+- `src/db/schema.ts` - Added jobs table definition with Drizzle ORM
+
+**Implementation details:**
+- `jobs` table with 11 columns:
+  - `id` (text, primary key) - UUID for the job
+  - `status` (text, not null) - Job state (QUEUED|RUNNING|COMPLETED|FAILED|CANCELLED|TIMED_OUT)
+  - `prompt` (text, not null) - The LLM prompt to execute
+  - `timeout_seconds` (integer, not null) - Execution timeout
+  - `callback_url` (text, nullable) - Webhook URL for completion notification
+  - `api_key_id` (text, not null, FK) - Foreign key to api_keys table
+  - `created_at` (integer, not null) - Unix timestamp when job was submitted
+  - `started_at` (integer, nullable) - Unix timestamp when execution started
+  - `completed_at` (integer, nullable) - Unix timestamp when execution finished
+  - `error` (text, nullable) - Error message if failed
+  - `result` (text, nullable) - Job output if completed
+- Three indexes for efficient queries:
+  - `jobs_api_key_id_idx` - For listing jobs by API key
+  - `jobs_status_idx` - For counting/filtering by status
+  - `jobs_status_created_at_idx` - Composite index for FIFO queue polling pattern
+- Foreign key constraint to api_keys.id
+
+**Design decisions:**
+- Status stored as text (SQLite has no native enum) - validation at application level via JobStatusSchema
+- Timestamps as Unix milliseconds (integers) for consistency with Job schema
+- Composite index on (status, created_at) optimizes the critical `SELECT ... WHERE status='QUEUED' ORDER BY created_at LIMIT 1` queue polling query
+- No ON DELETE CASCADE on FK - jobs should be preserved even if API key is deactivated
+
+**Tests verify:**
+1. Table exists after migration
+2. All 11 columns have correct types and constraints
+3. Foreign key constraint to api_keys table exists
+4. All three indexes exist
+5. Can insert and query job records
+6. Can insert job with all optional fields populated
+7. Can insert failed job with error field
+8. NOT NULL constraints are enforced
+9. Foreign key constraint is enforced
+10. All 6 job statuses are supported
+11. Can query jobs by api_key_id using index
+12. Can query queued jobs ordered by created_at (FIFO queue pattern)
+
+**Next steps:**
+- Implement JobRepository service for CRUD operations (functional)
+- Build startup recovery for orphaned RUNNING jobs (functional)
+- Create POST /api/v1/jobs endpoint (functional)
+
+**Notes for next developer:**
+- Run migrations via: `DB_PATH=./app.db bun src/db/migrate.ts`
+- JobRecord and NewJobRecord types are exported from `src/db/schema.ts`
+- The jobs table uses plain integers for timestamps (not Date mode like api_keys.createdAt) to match the Job schema which uses Unix milliseconds
+- Status validation happens at the application layer via JobStatusSchema - the database accepts any text value
+- The composite index on (status, created_at) is crucial for queue performance - do not remove it

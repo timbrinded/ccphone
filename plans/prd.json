@@ -147,7 +147,7 @@
       "Create migration file",
       "Run migration, verify table exists with foreign key constraint"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
