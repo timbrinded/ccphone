@@ -1056,3 +1056,63 @@ The DELETE endpoint needs to stop Docker containers for RUNNING jobs. Since the 
 - JobProcessor should call `registry.unregister(jobId)` when job completes
 - The DELETE handler gracefully handles missing container registrations (job might have been started but container already exited)
 - Use `JobCannotCancelError` for terminal states - it includes the current status in the error message
+
+---
+
+## 2026-01-09 - WebhookService for Job Completion Notifications
+
+### Feature: Implement webhook callback on job completion
+
+**Files created:**
+- `src/services/webhook.ts` - WebhookService Effect.Service with retry logic
+- `test/services/webhook.spec.ts` - Comprehensive test suite (10 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for WebhookService
+
+**Implementation details:**
+- `WebhookService` is a Context.Tag for dependency injection
+- `WebhookServiceLive` provides the implementation
+- `notifyJobCompletion(job)` sends POST to `callback_url` if configured
+- Webhook payload structure:
+  - `job_id`: Job UUID
+  - `status`: Final job status (COMPLETED, FAILED, TIMED_OUT, CANCELLED)
+  - `result`: Job output (only for COMPLETED)
+  - `error`: Error message (only for FAILED/TIMED_OUT)
+  - `completed_at`: Unix timestamp of completion
+- Retry policy: Exponential backoff with 3 max attempts (1s, 2s, 4s)
+- Returns `WebhookDeliveryResult` with `delivered`, `attempts`, and optional `lastError`
+- Fire-and-forget design: Never fails the caller, returns result instead
+- User-Agent header: `CCPhone-Webhook/1.0`
+
+**Design decisions:**
+- No dependencies - WebhookService uses global `fetch` directly
+- Retry only on HTTP errors and network failures (non-2xx responses)
+- Returns success/failure status instead of throwing - allows callers to decide how to handle
+- Payload includes only relevant fields per status (result OR error, not both)
+- Uses `Schedule.exponential` from Effect for retry timing
+
+**Tests verify:**
+1. POST request sent to callback URL for completed job
+2. Payload includes result for COMPLETED status
+3. Payload includes error for FAILED status
+4. Payload includes error for TIMED_OUT status
+5. No webhook sent when job has no callback_url
+6. Retries on failure and succeeds if eventually works
+7. Returns failure after max retries exhausted
+8. Retries on network errors
+9. CANCELLED jobs don't include result or error
+10. Uses completed_at from job record (or current time if null)
+
+**Next steps:**
+- Build Claude Code command construction for non-interactive mode (functional)
+- Implement Semaphore service for concurrency control (performance)
+- Build job processor worker with timeout handling (performance)
+- Integrate WebhookService into JobProcessor when jobs complete
+
+**Notes for next developer:**
+- WebhookService has no dependencies - use `WebhookServiceLive` directly
+- Call `webhookService.notifyJobCompletion(job)` after job reaches terminal state
+- The result is fire-and-forget - the effect never fails, check `result.delivered` instead
+- JobProcessor (when implemented) should call webhook after `setResult()` or `setError()`
+- Consider logging webhook delivery failures for observability

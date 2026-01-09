@@ -256,7 +256,7 @@
       "Test: Callback fails, verify retry after delay",
       "Test: Job without callback_url does not trigger webhook"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
