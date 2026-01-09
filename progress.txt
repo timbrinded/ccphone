@@ -1931,3 +1931,64 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - The `LoggerService` automatically includes correlation_id from fiber context
 - Client can pass `X-Correlation-ID` header for distributed tracing across services
 - `getCorrelationId` returns `string | undefined` - handle undefined case appropriately
+
+---
+
+## 2026-01-09 - GET /health Endpoint with Component Status
+
+### Feature: Create GET /health endpoint with component status
+
+**Files created:**
+- `src/routes/health.ts` - Comprehensive health endpoint with component status for database, docker, and queue
+- `test/routes/health.spec.ts` - Test suite for health route (8 tests)
+
+**Files modified:**
+- `src/routes/index.ts` - Added exports for healthRouter and types
+- `src/server.ts` - Replaced simple health handler with comprehensive one, added HealthService layer
+
+**Implementation details:**
+- `HealthResponse` interface with overall status and component breakdown:
+  - `status`: "healthy" | "unhealthy" - determined by all components' status
+  - `timestamp`: ISO8601 formatted timestamp
+  - `components.database`: ComponentHealth from HealthService.dbHealthCheck()
+  - `components.docker`: ComponentHealth from HealthService.dockerHealthCheck()
+  - `components.queue`: QueueHealth with depth from JobRepository.getQueueDepth()
+- `QueueHealth` interface extends ComponentHealth pattern:
+  - `status`: "healthy" | "unhealthy"
+  - `depth`: number of QUEUED jobs (-1 on error)
+  - `latencyMs`: time to query queue depth
+  - `error`: optional error message
+- HTTP response codes:
+  - 200 OK when all components are healthy
+  - 503 Service Unavailable when any component is unhealthy
+- All health checks run in parallel via `Effect.all()` for better performance
+
+**Design decisions:**
+- Reuses existing `HealthService` with `dbHealthCheck()` and `dockerHealthCheck()` methods
+- Queue health check implemented directly in route handler using `JobRepository.getQueueDepth()`
+- Fire-and-forget pattern for queue check - errors captured in result, not thrown
+- Overall status is "unhealthy" if ANY component is unhealthy (conservative approach)
+- Health endpoint remains accessible during shutdown (for load balancer detection)
+
+**Tests verify:**
+1. Returns 200 with status=healthy when all components healthy
+2. Includes latency for each component
+3. Returns unhealthy status when database is down
+4. Returns unhealthy status when Docker is down
+5. Reports correct queue depth with queued jobs
+6. Only counts QUEUED jobs in depth (not COMPLETED, FAILED, etc.)
+7. Returns unhealthy overall if any component is unhealthy
+8. Timestamp is in ISO8601 format
+
+**Next steps:**
+- Implement Prometheus metrics endpoint (observability)
+- Add request/response logging middleware (observability)
+- Log Docker container lifecycle events (observability)
+
+**Notes for next developer:**
+- The health endpoint is at `/health` (not `/api/v1/health`) for easy access
+- Use curl: `curl http://localhost:3000/health | jq`
+- The endpoint is exempted from shutdown middleware (returns 200 even during graceful shutdown)
+- HealthService layer composition: `HealthServiceLive.pipe(Layer.provide(DatabaseLayer), Layer.provide(DockerLayer))`
+- Queue health requires JobRepository - ensure it's in the ServicesLayer
+- Component latencies are rounded to 2 decimal places (milliseconds)

@@ -407,7 +407,7 @@
       "Test: With all components healthy, returns 200 with status=healthy",
       "Test: With database down, returns 503 with database.status=unhealthy"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "observability",

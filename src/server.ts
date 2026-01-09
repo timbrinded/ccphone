@@ -27,38 +27,10 @@ import {
   ShutdownService,
   ShutdownServiceLive,
 } from "./services/shutdown";
+import { HealthService, HealthServiceLive } from "./services/health";
 import { jobsRouter } from "./routes/jobs";
+import { healthRouter } from "./routes/health";
 
-/**
- * Health check response format
- */
-interface HealthResponse {
-  status: "healthy" | "unhealthy";
-  timestamp: string;
-}
-
-/**
- * Simple health check handler - returns basic health status
- * A more comprehensive health check (with component status) will be added later
- */
-const healthHandler = Effect.gen(function* () {
-  const response: HealthResponse = {
-    status: "healthy",
-    timestamp: new Date().toISOString(),
-  };
-
-  return yield* HttpServerResponse.json(response, {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-});
-
-/**
- * Health router
- */
-const healthRouter = HttpRouter.empty.pipe(
-  HttpRouter.get("/health", healthHandler)
-);
 
 /**
  * Shutdown middleware factory
@@ -213,6 +185,12 @@ const RegistryLayer = RunningJobRegistryLive;
 // Shutdown service - depends on running job registry
 const ShutdownLayer = ShutdownServiceLive.pipe(Layer.provide(RegistryLayer));
 
+// Health service - depends on database and docker
+const HealthLayer = HealthServiceLive.pipe(
+  Layer.provide(DatabaseLayer),
+  Layer.provide(DockerLayer)
+);
+
 /**
  * All services needed by the HTTP handlers
  */
@@ -223,7 +201,8 @@ const ServicesLayer = Layer.mergeAll(
   JobRepoLayer,
   DockerLayer,
   RegistryLayer,
-  ShutdownLayer
+  ShutdownLayer,
+  HealthLayer
 );
 
 /**
