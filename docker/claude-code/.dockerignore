@@ -1,0 +1,3 @@
+# Ignore everything not needed in the build context
+*
+!Dockerfile

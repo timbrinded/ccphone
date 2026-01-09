@@ -2222,3 +2222,57 @@ ccphone_job_duration_seconds_bucket{le="5"} 8
 - Import from `src/middleware` which re-exports all middleware components
 - The `type: "http_request"` annotation allows filtering logs for HTTP-specific queries
 - To add logging to server.ts, apply middleware: `pipe(appRouter, createRequestLoggerMiddleware())`
+
+---
+
+## 2026-01-09 - Dockerfile for Claude Code Execution Environment
+
+### Feature: Create Dockerfile for Claude Code execution environment
+
+**Files created:**
+- `docker/claude-code/Dockerfile` - Docker image definition based on node:20-slim
+- `docker/claude-code/.dockerignore` - Ignore file for minimal build context
+- `test/docker/claude-code-image.spec.ts` - Integration tests for Docker image (8 tests)
+
+**Implementation details:**
+- Base image: `node:20-slim` - Provides Node.js 20 with minimal footprint
+- Installs Claude Code CLI globally via `npm install -g @anthropic-ai/claude-code`
+- Installs system dependencies: `ca-certificates` (for HTTPS), `git` (may be needed by Claude Code)
+- Non-root user: Renames existing `node` user (UID 1000) to `claude` for semantic clarity
+- Working directory: `/workspace` (created with correct ownership)
+- ANTHROPIC_API_KEY must be provided at runtime via `-e ANTHROPIC_API_KEY=sk-...`
+
+**Security features (designed to work with DockerService security defaults):**
+- Non-root user execution prevents container escape exploits
+- Works with `NetworkDisabled=true` (no network access for sandboxed execution)
+- Works with `ReadonlyRootfs=true` because `/workspace` is mounted as tmpfs
+- Memory limit: 512MB
+- CPU limit: 1 core
+- PIDs limit: 100
+
+**Build command:**
+```bash
+docker build -t ccphone-claude-code:latest ./docker/claude-code
+```
+
+**Tests verify:**
+1. Docker image builds successfully
+2. Container runs `claude --version` successfully
+3. Container runs as non-root user 'claude'
+4. Container has `/workspace` directory writable
+5. Container has node available (v20.x)
+6. Container has git available
+7. Claude Code CLI is available in PATH
+8. Working directory is `/workspace`
+
+**Next steps:**
+- Create docker-compose.yml for local development (functional)
+- Log Docker container lifecycle events (observability)
+- Add audit logging for sensitive operations (security)
+
+**Notes for next developer:**
+- The image is named `ccphone-claude-code:latest` to match `JOB_PROCESSOR_DEFAULTS.claudeCodeImage`
+- Run the full system with: `DB_PATH=./app.db ANTHROPIC_API_KEY=sk-... bun start`
+- Jobs will now execute in Docker containers with proper security isolation
+- The JobProcessor creates containers using this image via `DockerService.createContainer()`
+- For end-to-end testing, ensure the image is built before starting the server

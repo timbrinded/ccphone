@@ -480,7 +480,7 @@
       "Test: Build image successfully",
       "Test: Run container with echo prompt, verify output"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
