@@ -371,3 +371,64 @@ Effect.gen(function* () {
 - Use `Effect.catchTag("RateLimitError", ...)` to convert to 429 HTTP response
 - The `retryAfterSeconds` value maps directly to the `Retry-After` HTTP header
 - Call after authentication to get `apiKeyRecord.id` and `apiKeyRecord.rateLimit`
+
+---
+
+## 2026-01-09 - JobInput Schema for Prompt Validation
+
+### Feature: Implement prompt input validation and sanitization
+
+**Files created:**
+- `src/schemas/job-input.ts` - JobInput schema with validation for prompt, timeout_seconds, callback_url
+- `src/schemas/index.ts` - Module re-exports for schemas
+- `test/schemas/job-input.spec.ts` - Test suite for JobInput validation (22 tests)
+
+**Implementation details:**
+- `JobInputSchema` is the main validation schema for job submission requests
+- Validation rules:
+  - `prompt`: required string, min 1 char, max 100,000 characters
+  - `timeout_seconds`: optional integer, range 10-600 seconds
+  - `callback_url`: optional, must be valid HTTPS URL (http:// rejected)
+- Uses `Schema.filter` with `URL` constructor for robust URL parsing
+- `HttpsUrl` is a branded type for compile-time safety of validated URLs
+- Exports `decodeJobInput` (Effect-based) and `decodeJobInputSync` (throws on error)
+- Exports `JOB_INPUT_LIMITS` constants for use in tests and documentation
+
+**Why URL constructor over regex?**
+The built-in URL constructor handles all edge cases: ports, query params, fragments, punycode domains, username/password in URL, etc. A regex-based validator would need constant maintenance.
+
+**Tests verify:**
+1. Valid prompt accepted
+2. Prompt at max length (100,000 chars) accepted
+3. Prompt exceeding max length fails with ParseError
+4. Empty prompt fails
+5. Missing prompt fails
+6. Valid timeout within range accepted
+7. Minimum timeout (10s) accepted
+8. Maximum timeout (600s) accepted
+9. timeout_seconds=5 fails (below minimum)
+10. timeout_seconds=601 fails (above maximum)
+11. timeout_seconds is optional (undefined allowed)
+12. Non-integer timeout fails
+13. Valid HTTPS URL accepted
+14. HTTPS URL with port accepted
+15. HTTPS URL with query params accepted
+16. HTTP URL fails (must be HTTPS)
+17. Invalid URL format fails
+18. FTP URL fails
+19. callback_url is optional
+20. All fields together validated correctly
+21. Sync decode works
+22. Sync decode throws for invalid input
+
+**Next steps:**
+- Configure Docker container security defaults in DockerService (security)
+- Define Job schema with branded types (functional)
+- Create SQLite schema for jobs table (functional)
+
+**Notes for next developer:**
+- Use `decodeJobInput(unknownValue)` in Effect pipelines for validation
+- Use `decodeJobInputSync(value)` in synchronous contexts (will throw)
+- The `HttpsUrl` branded type ensures compile-time safety for callback URLs
+- Import from `src/schemas` which re-exports all schema types
+- The PRD timeout range (10-600s) is enforced - 10s min prevents tight loops, 600s max prevents hanging jobs

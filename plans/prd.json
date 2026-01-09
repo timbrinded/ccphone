@@ -110,7 +110,7 @@
       "Test: callback_url with http:// fails (must be https)",
       "Test: Valid input passes all validations"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
