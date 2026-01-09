@@ -227,7 +227,7 @@
       "Test: GET /jobs?status=COMPLETED filters by status",
       "Test: GET /jobs?cursor=xxx returns next page"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

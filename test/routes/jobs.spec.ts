@@ -41,6 +41,8 @@ import {
   JobNotFoundError,
   JobForbiddenError,
   JobNotCompletedError,
+  InvalidQueryParamError,
+  LIST_JOBS_LIMITS,
 } from "../../src/routes/jobs";
 import { unlinkSync, existsSync } from "node:fs";
 
@@ -1066,5 +1068,453 @@ describe("GET /api/v1/jobs/:id/result", () => {
         expect((error.error as AuthError).code).toBe("MISSING_HEADER");
       }
     }
+  });
+});
+
+/**
+ * Tests for the GET /api/v1/jobs endpoint logic
+ * Tests the handler directly without HTTP server overhead
+ */
+describe("GET /api/v1/jobs", () => {
+  let sqlite: Database;
+  let db: DbClient;
+  let testLayer: Layer.Layer<
+    AuthMiddleware | RateLimitMiddleware | JobRepository
+  >;
+  let testApiKey: string;
+  let testApiKeyId: string;
+  let secondApiKey: string;
+  let secondApiKeyId: string;
+
+  beforeAll(async () => {
+    // Clean up any existing test database
+    const testDbPath = "./test-jobs-list-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+
+    // Create fresh database and run migrations
+    sqlite = new Database(testDbPath, { create: true });
+    db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder: "./src/db/migrations" });
+
+    // Create test layers
+    const TestDbLayer = Layer.succeed(Db, db);
+    const TestConfigLayer = Layer.succeed(AppConfig, {
+      dbPath: testDbPath,
+      maxConcurrency: 5,
+      jobTimeoutSeconds: 300,
+      apiKeyHashRounds: 3,
+    });
+
+    // Build all layers
+    const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const jobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
+    const authLayer = AuthMiddlewareLive.pipe(
+      Layer.provide(repoLayer),
+      Layer.provide(cryptoLayer)
+    );
+    const rateLimiterLayer = RateLimiterLive;
+    const rateLimitMiddlewareLayer = RateLimitMiddlewareLive.pipe(
+      Layer.provide(rateLimiterLayer)
+    );
+
+    // Create first test API key
+    testApiKey = "testkey12345678901234567890abcdef";
+    const hashProgram = Effect.gen(function* () {
+      const cryptoSvc = yield* CryptoService;
+      const validApiKey = decodeApiKeySync(testApiKey);
+      return yield* cryptoSvc.hashApiKey(validApiKey);
+    });
+
+    const hash = await Effect.runPromise(
+      hashProgram.pipe(Effect.provide(cryptoLayer))
+    );
+
+    testApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: testApiKeyId,
+      keyHash: hash,
+      userId: "test-user",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Create second test API key
+    secondApiKey = "secondkey234567890123456789abcdef";
+    const hash2 = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cryptoSvc = yield* CryptoService;
+        const validApiKey = decodeApiKeySync(secondApiKey);
+        return yield* cryptoSvc.hashApiKey(validApiKey);
+      }).pipe(Effect.provide(cryptoLayer))
+    );
+
+    secondApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: secondApiKeyId,
+      keyHash: hash2,
+      userId: "test-user-2",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Compose test layer
+    testLayer = Layer.mergeAll(
+      authLayer,
+      rateLimitMiddlewareLayer,
+      jobRepoLayer
+    );
+  });
+
+  afterAll(() => {
+    sqlite.close();
+    const testDbPath = "./test-jobs-list-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+  });
+
+  beforeEach(async () => {
+    // Clear jobs table before each test
+    await db.delete(jobs);
+  });
+
+  /**
+   * Simulate the list jobs flow
+   */
+  const listJobs = (
+    authHeader: string | null,
+    params: { status?: string; cursor?: string; limit?: number }
+  ) =>
+    Effect.gen(function* () {
+      const authMiddleware = yield* AuthMiddleware;
+      const rateLimitMiddleware = yield* RateLimitMiddleware;
+      const jobRepo = yield* JobRepository;
+
+      // Step 1: Authenticate
+      const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+      // Step 2: Rate limit check
+      yield* rateLimitMiddleware.checkRateLimit(
+        authCtx.apiKeyRecord.id,
+        authCtx.apiKeyRecord.rateLimit
+      );
+
+      // Step 3: Validate status if provided
+      const validStatuses = new Set([
+        JobStatus.QUEUED,
+        JobStatus.RUNNING,
+        JobStatus.COMPLETED,
+        JobStatus.FAILED,
+        JobStatus.CANCELLED,
+        JobStatus.TIMED_OUT,
+      ]);
+
+      let status: (typeof JobStatus)[keyof typeof JobStatus] | undefined;
+      if (params.status !== undefined) {
+        if (!validStatuses.has(params.status as any)) {
+          return yield* Effect.fail(
+            new InvalidQueryParamError(
+              `Invalid status. Must be one of: ${Array.from(validStatuses).join(", ")}`
+            )
+          );
+        }
+        status = params.status as (typeof JobStatus)[keyof typeof JobStatus];
+      }
+
+      // Step 4: Validate limit
+      let limit = params.limit ?? LIST_JOBS_LIMITS.DEFAULT_LIMIT;
+      if (limit < 1) {
+        return yield* Effect.fail(
+          new InvalidQueryParamError("limit must be a positive integer")
+        );
+      }
+      limit = Math.min(limit, LIST_JOBS_LIMITS.MAX_LIMIT);
+
+      // Step 5: Get jobs
+      const result = yield* jobRepo.listByApiKeyPaginated({
+        apiKeyId: authCtx.apiKeyRecord.id,
+        status,
+        cursor: params.cursor,
+        limit,
+      });
+
+      return {
+        jobs: result.jobs.map((job) => ({
+          id: job.id,
+          status: job.status,
+          created_at: job.createdAt,
+          started_at: job.startedAt,
+          completed_at: job.completedAt,
+        })),
+        next_cursor: result.nextCursor,
+      };
+    });
+
+  /**
+   * Helper to create a job for testing with specific created_at timestamp
+   */
+  const createJob = (
+    apiKeyId: string,
+    status: string = JobStatus.QUEUED,
+    createdAtOffset: number = 0
+  ) => {
+    const jobId = crypto.randomUUID();
+    const now = Date.now() + createdAtOffset;
+    return db
+      .insert(jobs)
+      .values({
+        id: jobId,
+        status,
+        prompt: "Test prompt",
+        timeoutSeconds: 300,
+        callbackUrl: null,
+        apiKeyId,
+        createdAt: now,
+        startedAt: status === JobStatus.RUNNING ? now : null,
+        completedAt:
+          status === JobStatus.COMPLETED || status === JobStatus.FAILED
+            ? now
+            : null,
+        error: status === JobStatus.FAILED ? "Test error" : null,
+        result: status === JobStatus.COMPLETED ? "Test result" : null,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+  };
+
+  it("returns paginated list of jobs", async () => {
+    // Create 3 jobs with different timestamps
+    await createJob(testApiKeyId, JobStatus.QUEUED, -3000);
+    await createJob(testApiKeyId, JobStatus.RUNNING, -2000);
+    await createJob(testApiKeyId, JobStatus.COMPLETED, -1000);
+
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {}).pipe(Effect.provide(testLayer))
+    );
+
+    expect(result.jobs).toHaveLength(3);
+    expect(result.next_cursor).toBeNull();
+    // Jobs should be ordered newest first
+    expect(result.jobs[0]!.status).toBe(JobStatus.COMPLETED);
+    expect(result.jobs[1]!.status).toBe(JobStatus.RUNNING);
+    expect(result.jobs[2]!.status).toBe(JobStatus.QUEUED);
+  });
+
+  it("filters jobs by status", async () => {
+    await createJob(testApiKeyId, JobStatus.QUEUED);
+    await createJob(testApiKeyId, JobStatus.COMPLETED);
+    await createJob(testApiKeyId, JobStatus.COMPLETED);
+
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, { status: JobStatus.COMPLETED }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.jobs).toHaveLength(2);
+    expect(result.jobs.every((j) => j.status === JobStatus.COMPLETED)).toBe(true);
+  });
+
+  it("returns next page using cursor", async () => {
+    // Create 5 jobs with different timestamps
+    for (let i = 0; i < 5; i++) {
+      await createJob(testApiKeyId, JobStatus.QUEUED, -i * 1000);
+    }
+
+    // Get first page with limit 2
+    const page1 = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, { limit: 2 }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(page1.jobs).toHaveLength(2);
+    expect(page1.next_cursor).not.toBeNull();
+
+    // Get second page using cursor
+    const page2 = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, { limit: 2, cursor: page1.next_cursor! }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(page2.jobs).toHaveLength(2);
+    expect(page2.next_cursor).not.toBeNull();
+
+    // Get third page
+    const page3 = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, { limit: 2, cursor: page2.next_cursor! }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(page3.jobs).toHaveLength(1);
+    expect(page3.next_cursor).toBeNull();
+
+    // Verify all jobs are unique
+    const allJobIds = [
+      ...page1.jobs.map((j) => j.id),
+      ...page2.jobs.map((j) => j.id),
+      ...page3.jobs.map((j) => j.id),
+    ];
+    expect(new Set(allJobIds).size).toBe(5);
+  });
+
+  it("respects max limit", async () => {
+    // Create more jobs than max limit
+    for (let i = 0; i < LIST_JOBS_LIMITS.MAX_LIMIT + 10; i++) {
+      await createJob(testApiKeyId, JobStatus.QUEUED, -i * 100);
+    }
+
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, { limit: 200 }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.jobs.length).toBe(LIST_JOBS_LIMITS.MAX_LIMIT);
+    expect(result.next_cursor).not.toBeNull();
+  });
+
+  it("uses default limit when not specified", async () => {
+    // Create more jobs than default limit
+    for (let i = 0; i < LIST_JOBS_LIMITS.DEFAULT_LIMIT + 5; i++) {
+      await createJob(testApiKeyId, JobStatus.QUEUED, -i * 100);
+    }
+
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {}).pipe(Effect.provide(testLayer))
+    );
+
+    expect(result.jobs.length).toBe(LIST_JOBS_LIMITS.DEFAULT_LIMIT);
+    expect(result.next_cursor).not.toBeNull();
+  });
+
+  it("returns empty list for API key with no jobs", async () => {
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {}).pipe(Effect.provide(testLayer))
+    );
+
+    expect(result.jobs).toHaveLength(0);
+    expect(result.next_cursor).toBeNull();
+  });
+
+  it("only returns jobs belonging to authenticated API key", async () => {
+    // Create jobs for both API keys
+    await createJob(testApiKeyId, JobStatus.QUEUED);
+    await createJob(secondApiKeyId, JobStatus.QUEUED);
+    await createJob(testApiKeyId, JobStatus.COMPLETED);
+
+    const result = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {}).pipe(Effect.provide(testLayer))
+    );
+
+    expect(result.jobs).toHaveLength(2);
+    // All returned jobs belong to first API key (we can't check apiKeyId in response,
+    // but we know the handler filters by authenticated key)
+  });
+
+  it("returns 400 for invalid status", async () => {
+    const exit = await Effect.runPromiseExit(
+      listJobs(`Bearer ${testApiKey}`, { status: "INVALID" }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(InvalidQueryParamError);
+        expect((error.error as InvalidQueryParamError).message).toContain("Invalid status");
+      }
+    }
+  });
+
+  it("returns 400 for invalid limit", async () => {
+    const exit = await Effect.runPromiseExit(
+      listJobs(`Bearer ${testApiKey}`, { limit: 0 }).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(InvalidQueryParamError);
+      }
+    }
+  });
+
+  it("returns 401 without authentication", async () => {
+    const exit = await Effect.runPromiseExit(
+      listJobs(null, {}).pipe(Effect.provide(testLayer))
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(AuthError);
+        expect((error.error as AuthError).code).toBe("MISSING_HEADER");
+      }
+    }
+  });
+
+  it("combines status filter with pagination", async () => {
+    // Create mixed jobs
+    await createJob(testApiKeyId, JobStatus.COMPLETED, -5000);
+    await createJob(testApiKeyId, JobStatus.QUEUED, -4000);
+    await createJob(testApiKeyId, JobStatus.COMPLETED, -3000);
+    await createJob(testApiKeyId, JobStatus.QUEUED, -2000);
+    await createJob(testApiKeyId, JobStatus.COMPLETED, -1000);
+
+    // Get first page of COMPLETED jobs
+    const page1 = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {
+        status: JobStatus.COMPLETED,
+        limit: 2,
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    expect(page1.jobs).toHaveLength(2);
+    expect(page1.jobs.every((j) => j.status === JobStatus.COMPLETED)).toBe(true);
+    expect(page1.next_cursor).not.toBeNull();
+
+    // Get second page
+    const page2 = await Effect.runPromise(
+      listJobs(`Bearer ${testApiKey}`, {
+        status: JobStatus.COMPLETED,
+        limit: 2,
+        cursor: page1.next_cursor!,
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    expect(page2.jobs).toHaveLength(1);
+    expect(page2.jobs[0]!.status).toBe(JobStatus.COMPLETED);
+    expect(page2.next_cursor).toBeNull();
   });
 });

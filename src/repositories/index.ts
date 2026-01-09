@@ -12,4 +12,6 @@ export {
   JobRepositoryError,
   type JobRepositoryInterface,
   type CreateJobInput,
+  type ListJobsPaginatedInput,
+  type ListJobsPaginatedOutput,
 } from "./job";

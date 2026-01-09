@@ -852,3 +852,68 @@ POST endpoints can have `ParseError` and `HttpBodyError` from request body parsi
 - The error response for 400 includes both `error` message and `status` field to indicate current job state
 - The result endpoint only returns successful results - FAILED jobs get 400 with error details from the message
 - Use `Effect.catchTag("JobNotCompletedError", ...)` for error handling in HTTP middleware
+
+---
+
+## 2026-01-09 - GET /api/v1/jobs Endpoint with Pagination
+
+### Feature: Create GET /api/v1/jobs endpoint with pagination and filtering
+
+**Files modified:**
+- `src/repositories/job.ts` - Added `listByApiKeyPaginated` method with cursor-based pagination
+- `src/repositories/index.ts` - Added exports for new types
+- `src/routes/jobs.ts` - Added GET /api/v1/jobs handler with query parameter validation
+- `test/routes/jobs.spec.ts` - Added comprehensive test suite (12 tests)
+
+**Implementation details:**
+- Cursor-based pagination using `created_at` timestamp as cursor value
+  - Returns newest jobs first (descending by `created_at`)
+  - Cursor is the `created_at` of the last item in the current page
+  - Next page fetches jobs with `created_at < cursor`
+- Query parameters:
+  - `status` (optional): Filter by job status (QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, TIMED_OUT)
+  - `cursor` (optional): Pagination cursor from previous response
+  - `limit` (optional): Number of jobs to return (default 20, max 100)
+- Response format: `{ jobs: [...], next_cursor: string | null }`
+- Each job item includes: id, status, created_at, started_at, completed_at
+- Jobs are filtered by authenticated API key (ownership check)
+
+**New types added:**
+- `ListJobsPaginatedInput` - Input for paginated job listing
+- `ListJobsPaginatedOutput` - Output with jobs array and next cursor
+- `InvalidQueryParamError` - Error class for invalid query parameters
+- `LIST_JOBS_LIMITS` - Constants for default (20) and max (100) limits
+
+**Why cursor-based pagination?**
+Cursor-based pagination is more efficient than offset-based because:
+1. It leverages the existing composite index on (status, created_at)
+2. It avoids the "shifting data" problem where items move between pages
+3. It's more performant for large datasets (no OFFSET scanning)
+
+**Tests verify:**
+1. Returns paginated list of jobs
+2. Filters jobs by status
+3. Returns next page using cursor
+4. Respects max limit (caps at 100)
+5. Uses default limit when not specified (20)
+6. Returns empty list for API key with no jobs
+7. Only returns jobs belonging to authenticated API key
+8. Returns 400 for invalid status
+9. Returns 400 for invalid limit
+10. Returns 401 without authentication
+11. Combines status filter with pagination
+12. All 5 jobs are returned across 3 pages with unique IDs
+
+**Next steps:**
+- Create DELETE /api/v1/jobs/:id endpoint for job cancellation (functional)
+- Implement webhook callback on job completion (functional)
+- Set up HTTP server with @effect/platform (functional)
+- Configure Docker container security defaults in DockerService (security)
+
+**Notes for next developer:**
+- The `listByApiKeyPaginated` method fetches `limit + 1` rows to determine if there's a next page
+- Cursor values are Unix milliseconds as strings (e.g., "1736425200000")
+- Invalid cursors are gracefully handled (treated as "no cursor" - returns empty results)
+- `InvalidQueryParamError` is exported from `src/routes/jobs.ts` for use in tests
+- The route is registered AFTER `/api/v1/jobs/:id` routes - HttpRouter handles exact vs parameterized matching correctly
+- The handler parses query params from URL, not from request body

@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Option } from "effect";
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, desc, gt, lt } from "drizzle-orm";
 import { Db, type DbClient } from "../db/client";
 import { jobs, type JobRecord, type NewJobRecord } from "../db/schema";
 import { JobStatus, type JobId } from "../schemas/job";
@@ -21,6 +21,24 @@ export interface CreateJobInput {
   readonly timeoutSeconds: number;
   readonly callbackUrl?: string | null;
   readonly apiKeyId: string;
+}
+
+/**
+ * Input for paginated job listing
+ */
+export interface ListJobsPaginatedInput {
+  readonly apiKeyId: string;
+  readonly status?: (typeof JobStatus)[keyof typeof JobStatus];
+  readonly cursor?: string; // created_at timestamp as string
+  readonly limit: number;
+}
+
+/**
+ * Output for paginated job listing
+ */
+export interface ListJobsPaginatedOutput {
+  readonly jobs: readonly JobRecord[];
+  readonly nextCursor: string | null;
 }
 
 /**
@@ -97,6 +115,15 @@ export interface JobRepositoryInterface {
   readonly findByStatus: (
     status: (typeof JobStatus)[keyof typeof JobStatus]
   ) => Effect.Effect<readonly JobRecord[], JobRepositoryError>;
+
+  /**
+   * List jobs for an API key with pagination and optional status filter.
+   * Returns newest jobs first (descending by created_at).
+   * Cursor is the created_at timestamp of the last item from previous page.
+   */
+  readonly listByApiKeyPaginated: (
+    input: ListJobsPaginatedInput
+  ) => Effect.Effect<ListJobsPaginatedOutput, JobRepositoryError>;
 }
 
 /**
@@ -306,6 +333,51 @@ export const JobRepositoryLive = Layer.effect(
           },
           catch: (error) =>
             new JobRepositoryError("Failed to find jobs by status", error),
+        }),
+
+      listByApiKeyPaginated: (input: ListJobsPaginatedInput) =>
+        Effect.tryPromise({
+          try: async () => {
+            // Build conditions: always filter by api_key_id
+            const conditions = [eq(jobs.apiKeyId, input.apiKeyId)];
+
+            // Optional status filter
+            if (input.status) {
+              conditions.push(eq(jobs.status, input.status));
+            }
+
+            // Cursor-based pagination: get jobs created before the cursor
+            if (input.cursor) {
+              const cursorTimestamp = parseInt(input.cursor, 10);
+              if (!isNaN(cursorTimestamp)) {
+                conditions.push(lt(jobs.createdAt, cursorTimestamp));
+              }
+            }
+
+            // Fetch limit + 1 to determine if there's a next page
+            const results = await db
+              .select()
+              .from(jobs)
+              .where(and(...conditions))
+              .orderBy(desc(jobs.createdAt))
+              .limit(input.limit + 1);
+
+            // Check if there are more results
+            const hasMore = results.length > input.limit;
+            const jobsToReturn = hasMore ? results.slice(0, input.limit) : results;
+
+            // Next cursor is the created_at of the last returned job
+            const nextCursor = hasMore && jobsToReturn.length > 0
+              ? String(jobsToReturn[jobsToReturn.length - 1]!.createdAt)
+              : null;
+
+            return {
+              jobs: jobsToReturn,
+              nextCursor,
+            };
+          },
+          catch: (error) =>
+            new JobRepositoryError("Failed to list jobs paginated", error),
         }),
     };
   })

@@ -86,6 +86,45 @@ interface JobResultResponse {
 }
 
 /**
+ * Job item in list response
+ */
+interface JobListItem {
+  id: string;
+  status: string;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+}
+
+/**
+ * Response schema for GET /api/v1/jobs
+ */
+interface ListJobsResponse {
+  jobs: JobListItem[];
+  next_cursor: string | null;
+}
+
+/**
+ * Pagination limits
+ */
+export const LIST_JOBS_LIMITS = {
+  DEFAULT_LIMIT: 20,
+  MAX_LIMIT: 100,
+} as const;
+
+/**
+ * Valid status values for filtering
+ */
+const VALID_STATUSES = new Set([
+  JobStatus.QUEUED,
+  JobStatus.RUNNING,
+  JobStatus.COMPLETED,
+  JobStatus.FAILED,
+  JobStatus.CANCELLED,
+  JobStatus.TIMED_OUT,
+]);
+
+/**
  * Error response format
  */
 interface ErrorResponse {
@@ -136,6 +175,14 @@ export class JobNotCompletedError {
     }
     return `Job is not completed (status: ${this.status}): ${this.jobId}`;
   }
+}
+
+/**
+ * Error for invalid query parameters (400)
+ */
+export class InvalidQueryParamError {
+  readonly _tag = "InvalidQueryParamError";
+  constructor(readonly message: string) {}
 }
 
 /**
@@ -332,6 +379,156 @@ const authenticatedGetJobResultHandler = (jobId: string) =>
   });
 
 /**
+ * Parse query parameters for list jobs endpoint
+ */
+const parseListJobsParams = (url: URL) => {
+  const statusParam = url.searchParams.get("status");
+  const cursorParam = url.searchParams.get("cursor");
+  const limitParam = url.searchParams.get("limit");
+
+  // Validate and parse limit
+  let limit = LIST_JOBS_LIMITS.DEFAULT_LIMIT as number;
+  if (limitParam !== null) {
+    const parsed = parseInt(limitParam, 10);
+    if (isNaN(parsed) || parsed < 1) {
+      return Effect.fail(
+        new InvalidQueryParamError("limit must be a positive integer")
+      );
+    }
+    limit = Math.min(parsed, LIST_JOBS_LIMITS.MAX_LIMIT);
+  }
+
+  // Validate status if provided
+  let status: (typeof JobStatus)[keyof typeof JobStatus] | undefined;
+  if (statusParam !== null) {
+    if (!VALID_STATUSES.has(statusParam as any)) {
+      return Effect.fail(
+        new InvalidQueryParamError(
+          `Invalid status. Must be one of: ${Array.from(VALID_STATUSES).join(", ")}`
+        )
+      );
+    }
+    status = statusParam as (typeof JobStatus)[keyof typeof JobStatus];
+  }
+
+  // Cursor is passed through without validation (invalid cursor just returns empty results)
+  const cursor = cursorParam ?? undefined;
+
+  return Effect.succeed({ status, cursor, limit });
+};
+
+/**
+ * Handler for GET /api/v1/jobs
+ * Returns paginated list of jobs for the authenticated API key
+ */
+const listJobsHandler = (url: URL) =>
+  Effect.gen(function* () {
+    // Get authenticated context
+    const authCtx = yield* AuthContext;
+    const apiKeyRecord = authCtx.apiKeyRecord;
+
+    // Parse and validate query parameters
+    const params = yield* parseListJobsParams(url);
+
+    // Get jobs from repository
+    const jobRepo = yield* JobRepository;
+    const result = yield* jobRepo.listByApiKeyPaginated({
+      apiKeyId: apiKeyRecord.id,
+      status: params.status,
+      cursor: params.cursor,
+      limit: params.limit,
+    });
+
+    // Map to response format
+    const response: ListJobsResponse = {
+      jobs: result.jobs.map((job) => ({
+        id: job.id,
+        status: job.status,
+        created_at: job.createdAt,
+        started_at: job.startedAt,
+        completed_at: job.completedAt,
+      })),
+      next_cursor: result.nextCursor,
+    };
+
+    return yield* HttpServerResponse.json(response, { status: 200 });
+  });
+
+/**
+ * Wrap list jobs handler with authentication and rate limiting
+ */
+const authenticatedListJobsHandler = (url: URL) =>
+  Effect.gen(function* () {
+    const authMiddleware = yield* AuthMiddleware;
+    const rateLimitMiddleware = yield* RateLimitMiddleware;
+
+    // Get Authorization header from request
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const authHeader = request.headers["authorization"] ?? null;
+
+    // Authenticate
+    const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+    // Check rate limit
+    yield* rateLimitMiddleware.checkRateLimit(
+      authCtx.apiKeyRecord.id,
+      authCtx.apiKeyRecord.rateLimit
+    );
+
+    // Execute handler with AuthContext provided
+    return yield* listJobsHandler(url).pipe(
+      Effect.provideService(AuthContext, authCtx)
+    );
+  });
+
+/**
+ * Error handler for list jobs endpoint - includes InvalidQueryParamError
+ */
+const handleListJobsErrors = <A>(
+  effect: Effect.Effect<
+    A,
+    | AuthError
+    | RateLimitError
+    | JobRepositoryError
+    | InvalidQueryParamError
+    | import("@effect/platform/HttpBody").HttpBodyError,
+    any
+  >
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      AuthError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, code: e.code } satisfies ErrorResponse,
+          { status: 401 }
+        ),
+      RateLimitError: (e) =>
+        HttpServerResponse.json(
+          { error: "Too many requests" } satisfies ErrorResponse,
+          {
+            status: 429,
+            headers: { "Retry-After": String(e.retryAfterSeconds) },
+          }
+        ),
+      JobRepositoryError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      InvalidQueryParamError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 400 }
+        ),
+      HttpBodyError: (_e) =>
+        HttpServerResponse.json(
+          { error: "Internal error" } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+    })
+  );
+
+/**
  * Error handler that converts errors to HTTP responses for POST endpoints
  */
 const handlePostErrors = <A>(
@@ -469,10 +666,12 @@ const handleGetResultErrors = <A>(
   );
 
 /**
- * Jobs router with POST /api/v1/jobs, GET /api/v1/jobs/:id, and GET /api/v1/jobs/:id/result endpoints
+ * Jobs router with all job endpoints
  */
 export const jobsRouter = HttpRouter.empty.pipe(
+  // POST /api/v1/jobs - Submit a new job
   HttpRouter.post("/api/v1/jobs", handlePostErrors(authenticatedHandler)),
+  // GET /api/v1/jobs/:id/result - Get job result (must come before :id)
   HttpRouter.get(
     "/api/v1/jobs/:id/result",
     Effect.gen(function* () {
@@ -481,12 +680,22 @@ export const jobsRouter = HttpRouter.empty.pipe(
       return yield* handleGetResultErrors(authenticatedGetJobResultHandler(jobId));
     })
   ),
+  // GET /api/v1/jobs/:id - Get job status
   HttpRouter.get(
     "/api/v1/jobs/:id",
     Effect.gen(function* () {
       const routeContext = yield* RouteContext;
       const jobId = routeContext.params.id!;
       return yield* handleGetErrors(authenticatedGetJobHandler(jobId));
+    })
+  ),
+  // GET /api/v1/jobs - List jobs with pagination and filtering
+  HttpRouter.get(
+    "/api/v1/jobs",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const url = new URL(request.url, "http://localhost");
+      return yield* handleListJobsErrors(authenticatedListJobsHandler(url));
     })
   )
 );
