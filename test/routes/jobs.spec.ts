@@ -43,6 +43,7 @@ import {
   JobNotCompletedError,
   InvalidQueryParamError,
   JobCannotCancelError,
+  QueueFullError,
   LIST_JOBS_LIMITS,
 } from "../../src/routes/jobs";
 import {
@@ -96,6 +97,7 @@ describe("POST /api/v1/jobs", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     });
 
     // Build all layers
@@ -395,6 +397,7 @@ describe("GET /api/v1/jobs/:id", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     });
 
     // Build all layers
@@ -718,6 +721,7 @@ describe("GET /api/v1/jobs/:id/result", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     });
 
     // Build all layers
@@ -1128,6 +1132,7 @@ describe("GET /api/v1/jobs", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     });
 
     // Build all layers
@@ -1578,6 +1583,7 @@ describe("DELETE /api/v1/jobs/:id", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     });
 
     // Build all layers
@@ -1972,6 +1978,279 @@ describe("DELETE /api/v1/jobs/:id", () => {
       if (error._tag === "Fail") {
         expect(error.error).toBeInstanceOf(AuthError);
         expect((error.error as AuthError).code).toBe("MISSING_HEADER");
+      }
+    }
+  });
+});
+
+/**
+ * Tests for queue depth monitoring and backpressure
+ */
+describe("Queue depth and backpressure", () => {
+  let sqlite: Database;
+  let db: DbClient;
+  let testLayer: Layer.Layer<
+    AuthMiddleware | RateLimitMiddleware | JobRepository | AppConfig
+  >;
+  let testApiKey: string;
+  let testApiKeyId: string;
+
+  // Use a small max queue depth for testing
+  const MAX_QUEUE_DEPTH_FOR_TEST = 3;
+  const testDbPath = "./test-jobs-backpressure.db";
+
+  beforeAll(async () => {
+    // Clean up any existing test database
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+
+    // Create fresh database and run migrations
+    sqlite = new Database(testDbPath, { create: true });
+    db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder: "./src/db/migrations" });
+
+    // Create test layers with LOW max queue depth
+    const TestDbLayer = Layer.succeed(Db, db);
+    const TestConfigLayer = Layer.succeed(AppConfig, {
+      dbPath: testDbPath,
+      maxConcurrency: 5,
+      jobTimeoutSeconds: 300,
+      apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
+      maxQueueDepth: MAX_QUEUE_DEPTH_FOR_TEST,
+    });
+
+    // Build all layers
+    const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const jobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
+    const authLayer = AuthMiddlewareLive.pipe(
+      Layer.provide(repoLayer),
+      Layer.provide(cryptoLayer)
+    );
+    const rateLimiterLayer = RateLimiterLive;
+    const rateLimitMiddlewareLayer = RateLimitMiddlewareLive.pipe(
+      Layer.provide(rateLimiterLayer)
+    );
+
+    // Create test API key
+    testApiKey = "testkey12345678901234567890abcdef";
+    const hashProgram = Effect.gen(function* () {
+      const cryptoSvc = yield* CryptoService;
+      const validApiKey = decodeApiKeySync(testApiKey);
+      return yield* cryptoSvc.hashApiKey(validApiKey);
+    });
+
+    const hash = await Effect.runPromise(
+      hashProgram.pipe(Effect.provide(cryptoLayer))
+    );
+
+    testApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: testApiKeyId,
+      keyHash: hash,
+      userId: "test-user",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Compose test layer (include AppConfig for backpressure tests)
+    testLayer = Layer.mergeAll(
+      authLayer,
+      rateLimitMiddlewareLayer,
+      jobRepoLayer,
+      TestConfigLayer
+    );
+  });
+
+  afterAll(() => {
+    sqlite.close();
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+  });
+
+  beforeEach(async () => {
+    // Clear jobs table before each test
+    await db.delete(jobs);
+  });
+
+  /**
+   * Simulate the job submission with backpressure check
+   */
+  const submitJobWithBackpressure = (
+    authHeader: string | null,
+    body: { prompt: string; timeout_seconds?: number; callback_url?: string }
+  ) =>
+    Effect.gen(function* () {
+      const authMiddleware = yield* AuthMiddleware;
+      const rateLimitMiddleware = yield* RateLimitMiddleware;
+      const jobRepo = yield* JobRepository;
+      const config = yield* AppConfig;
+
+      // Step 1: Authenticate
+      const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+      // Step 2: Rate limit check
+      yield* rateLimitMiddleware.checkRateLimit(
+        authCtx.apiKeyRecord.id,
+        authCtx.apiKeyRecord.rateLimit
+      );
+
+      // Step 3: Check queue depth for backpressure
+      const queueDepth = yield* jobRepo.getQueueDepth();
+      if (queueDepth >= config.maxQueueDepth) {
+        return yield* Effect.fail(new QueueFullError(queueDepth, config.maxQueueDepth));
+      }
+
+      // Step 4: Validate input
+      const validatedInput = decodeJobInputSync(body);
+
+      // Step 5: Create job
+      const job = yield* jobRepo.create({
+        prompt: validatedInput.prompt,
+        timeoutSeconds: validatedInput.timeout_seconds ?? 300,
+        callbackUrl: validatedInput.callback_url ?? null,
+        apiKeyId: authCtx.apiKeyRecord.id,
+      });
+
+      return { id: job.id, status: job.status };
+    });
+
+  it("accepts jobs when queue is below max depth", async () => {
+    // Submit MAX_QUEUE_DEPTH_FOR_TEST jobs - all should succeed
+    for (let i = 0; i < MAX_QUEUE_DEPTH_FOR_TEST; i++) {
+      const result = await Effect.runPromise(
+        submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+          prompt: `Job ${i + 1}`,
+        }).pipe(Effect.provide(testLayer))
+      );
+
+      expect(result.id).toBeDefined();
+      expect(result.status).toBe(JobStatus.QUEUED);
+    }
+
+    // Verify all jobs are in the database
+    const storedJobs = await db.select().from(jobs);
+    expect(storedJobs).toHaveLength(MAX_QUEUE_DEPTH_FOR_TEST);
+  });
+
+  it("returns QueueFullError (503) when queue is at max depth", async () => {
+    // Fill the queue to max capacity
+    for (let i = 0; i < MAX_QUEUE_DEPTH_FOR_TEST; i++) {
+      await Effect.runPromise(
+        submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+          prompt: `Job ${i + 1}`,
+        }).pipe(Effect.provide(testLayer))
+      );
+    }
+
+    // Attempt to submit one more job - should fail with QueueFullError
+    const exit = await Effect.runPromiseExit(
+      submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+        prompt: "One job too many",
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(QueueFullError);
+        const queueFullError = error.error as QueueFullError;
+        expect(queueFullError.currentDepth).toBe(MAX_QUEUE_DEPTH_FOR_TEST);
+        expect(queueFullError.maxDepth).toBe(MAX_QUEUE_DEPTH_FOR_TEST);
+      }
+    }
+  });
+
+  it("accepts new jobs after queue depth decreases (jobs complete)", async () => {
+    // Fill the queue
+    const firstJob = await Effect.runPromise(
+      submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+        prompt: "First job",
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    for (let i = 1; i < MAX_QUEUE_DEPTH_FOR_TEST; i++) {
+      await Effect.runPromise(
+        submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+          prompt: `Job ${i + 1}`,
+        }).pipe(Effect.provide(testLayer))
+      );
+    }
+
+    // Queue is now full - next job should fail
+    let exit = await Effect.runPromiseExit(
+      submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+        prompt: "Should fail",
+      }).pipe(Effect.provide(testLayer))
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+
+    // Complete the first job (simulate processing)
+    const jobRepo = Effect.runSync(Effect.provide(JobRepository, testLayer));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const repo = yield* JobRepository;
+        yield* repo.setResult(firstJob.id, "Completed!");
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    // Now submitting a new job should succeed
+    const newJob = await Effect.runPromise(
+      submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+        prompt: "New job after completion",
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    expect(newJob.id).toBeDefined();
+    expect(newJob.status).toBe(JobStatus.QUEUED);
+  });
+
+  it("QueueFullError message contains current and max depth", async () => {
+    // Fill the queue
+    for (let i = 0; i < MAX_QUEUE_DEPTH_FOR_TEST; i++) {
+      await Effect.runPromise(
+        submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+          prompt: `Job ${i + 1}`,
+        }).pipe(Effect.provide(testLayer))
+      );
+    }
+
+    // Attempt to submit one more
+    const exit = await Effect.runPromiseExit(
+      submitJobWithBackpressure(`Bearer ${testApiKey}`, {
+        prompt: "One too many",
+      }).pipe(Effect.provide(testLayer))
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      if (error._tag === "Fail") {
+        const queueFullError = error.error as QueueFullError;
+        expect(queueFullError.message).toContain(
+          `${MAX_QUEUE_DEPTH_FOR_TEST}/${MAX_QUEUE_DEPTH_FOR_TEST}`
+        );
+        expect(queueFullError.message).toContain("Please try again later");
       }
     }
   });

@@ -61,6 +61,7 @@ describe("JobProcessor", () => {
     apiKeyHashRounds: 3,
     port: 3000,
     corsOrigins: "*",
+    maxQueueDepth: 1000,
   };
 
   // Tracking for mock docker service

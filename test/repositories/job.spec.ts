@@ -515,4 +515,90 @@ describe("JobRepository", () => {
       expect(result.length).toBe(0);
     });
   });
+
+  describe("getQueueDepth", () => {
+    it("returns 0 when no jobs exist", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+        return yield* repo.getQueueDepth();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(result).toBe(0);
+    });
+
+    it("returns count of QUEUED jobs only", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create 3 queued jobs
+        yield* repo.create({
+          prompt: "Queued job 1",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.create({
+          prompt: "Queued job 2",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.create({
+          prompt: "Queued job 3",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+
+        // Claim one job (makes it RUNNING)
+        yield* repo.claimNextQueued();
+
+        return yield* repo.getQueueDepth();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      // Only 2 jobs should be QUEUED (one was claimed and is now RUNNING)
+      expect(result).toBe(2);
+    });
+
+    it("does not count COMPLETED or FAILED jobs", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create 3 jobs
+        const job1 = yield* repo.create({
+          prompt: "Will complete",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        const job2 = yield* repo.create({
+          prompt: "Will fail",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.create({
+          prompt: "Stays queued",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+
+        // Mark jobs as completed/failed
+        yield* repo.setResult(job1.id, "Success!");
+        yield* repo.setError(job2.id, "Failed!");
+
+        return yield* repo.getQueueDepth();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      // Only 1 job should be QUEUED
+      expect(result).toBe(1);
+    });
+  });
 });

@@ -20,6 +20,9 @@ const PORT = Config.integer("PORT").pipe(Config.withDefault(3000));
 const CORS_ORIGINS = Config.string("CORS_ORIGINS").pipe(
   Config.withDefault("*")
 );
+const MAX_QUEUE_DEPTH = Config.integer("MAX_QUEUE_DEPTH").pipe(
+  Config.withDefault(1000)
+);
 
 // Combined configuration
 const appConfigSchema = Config.all({
@@ -29,6 +32,7 @@ const appConfigSchema = Config.all({
   apiKeyHashRounds: API_KEY_HASH_ROUNDS,
   port: PORT,
   corsOrigins: CORS_ORIGINS,
+  maxQueueDepth: MAX_QUEUE_DEPTH,
 });
 
 // Type for the configuration
@@ -39,6 +43,7 @@ export type AppConfigShape = {
   readonly apiKeyHashRounds: number;
   readonly port: number;
   readonly corsOrigins: string;
+  readonly maxQueueDepth: number;
 };
 
 // Service tag for dependency injection

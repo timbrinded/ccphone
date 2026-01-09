@@ -39,6 +39,7 @@ describe("main.ts", () => {
         apiKeyHashRounds: 3,
         port: 3000,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       // Create test layer with our test config
@@ -115,6 +116,7 @@ describe("main.ts", () => {
         apiKeyHashRounds: 3,
         port: 3001,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
@@ -191,6 +193,7 @@ describe("main.ts", () => {
         apiKeyHashRounds: 3,
         port: 3002,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));

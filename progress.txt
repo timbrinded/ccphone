@@ -1516,3 +1516,51 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - `DockerTimeoutError` has `_tag: "DockerTimeoutError"` for Effect error handling
 - The timeout is handled at the Effect level, not Docker's stop timeout
 - Container logs may be empty if the container crashes before producing output
+
+---
+
+## 2026-01-09 - Queue Depth Monitoring and Backpressure
+
+### Feature: Add queue depth monitoring and backpressure
+
+**Files modified:**
+- `src/repositories/job.ts` - Added `getQueueDepth` method to JobRepository interface and implementation
+- `src/config.ts` - Added `MAX_QUEUE_DEPTH` config option (default 1000)
+- `src/routes/jobs.ts` - Added `QueueFullError` class and backpressure check in submitJob handler
+- `test/repositories/job.spec.ts` - Added 3 tests for getQueueDepth method
+- `test/routes/jobs.spec.ts` - Added new describe block "Queue depth and backpressure" with 4 tests
+- Multiple test files - Updated test config objects to include `maxQueueDepth: 1000`
+
+**Implementation details:**
+- `getQueueDepth()` returns count of jobs with `status=QUEUED` using Drizzle's `count()` function
+- `MAX_QUEUE_DEPTH` defaults to 1000, configurable via environment variable
+- `QueueFullError` class returns 503 Service Unavailable with message including current/max depth
+- Backpressure check happens BEFORE job creation - fail fast pattern
+- `handlePostErrors` error handler includes `QueueFullError` → 503 mapping
+
+**Design decisions:**
+- 503 Service Unavailable (not 429) is semantically correct:
+  - 429 is for rate limiting (per-client throttling)
+  - 503 is for server overload (system-wide capacity)
+- Queue depth checked before job creation for efficiency (no wasted DB operations)
+- Error message includes both current and max depth for debugging
+
+**Tests verify:**
+1. getQueueDepth returns 0 when no jobs exist
+2. getQueueDepth returns count of QUEUED jobs only
+3. getQueueDepth does not count COMPLETED or FAILED jobs
+4. Jobs accepted when queue is below max depth
+5. QueueFullError (503) returned when queue is at max depth
+6. New jobs accepted after queue depth decreases
+7. QueueFullError message contains current and max depth
+
+**Next steps:**
+- Implement graceful shutdown with job draining (reliability)
+- Add database connection health check with retry (reliability)
+- Add Docker daemon health check (reliability)
+
+**Notes for next developer:**
+- `maxQueueDepth` is required in all test config objects (part of AppConfigShape)
+- QueueFullError is exported from `src/routes/jobs.ts` for use in tests
+- The backpressure check uses `>=` (reject at capacity, not over)
+- Consider adding metrics for queue depth monitoring (observability PRD item)

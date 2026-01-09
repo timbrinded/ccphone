@@ -16,6 +16,7 @@ describe("ConcurrencySemaphore", () => {
       apiKeyHashRounds: 3,
       port: 3000,
       corsOrigins: "*",
+      maxQueueDepth: 1000,
     };
 
     const TestConfigLayer = Layer.succeed(AppConfig, testConfig);

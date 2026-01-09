@@ -323,7 +323,7 @@
       "Test: Submit MAX_QUEUE_DEPTH jobs, verify all accepted",
       "Test: Submit one more job, verify 503 Service Unavailable"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",

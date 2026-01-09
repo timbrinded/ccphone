@@ -104,6 +104,7 @@ describe("HTTP Server Configuration", () => {
         apiKeyHashRounds: 3,
         port: 3000,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const config = await Effect.runPromise(
@@ -126,6 +127,7 @@ describe("HTTP Server Configuration", () => {
         apiKeyHashRounds: 3,
         port: 3000,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const program = Effect.gen(function* () {
@@ -148,6 +150,7 @@ describe("HTTP Server Configuration", () => {
         apiKeyHashRounds: 3,
         port: 8080,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const program = Effect.gen(function* () {
@@ -170,6 +173,7 @@ describe("HTTP Server Configuration", () => {
         apiKeyHashRounds: 3,
         port: 3000,
         corsOrigins: "https://example.com,https://app.example.com",
+        maxQueueDepth: 1000,
       });
 
       const program = Effect.gen(function* () {
@@ -258,6 +262,7 @@ describe("HTTP Server Configuration", () => {
         apiKeyHashRounds: 3,
         port: 3000,
         corsOrigins: "*",
+        maxQueueDepth: 1000,
       });
 
       const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));

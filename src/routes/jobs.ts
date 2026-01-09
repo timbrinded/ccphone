@@ -18,6 +18,7 @@ import {
   type DockerError,
 } from "../services/docker";
 import { RunningJobRegistry } from "../services/running-job-registry";
+import { AppConfig } from "../config";
 
 /**
  * Request schema for POST /api/v1/jobs
@@ -206,6 +207,21 @@ export class JobCannotCancelError {
 }
 
 /**
+ * Error for when the job queue is full (503)
+ * System is overloaded and cannot accept more jobs.
+ */
+export class QueueFullError {
+  readonly _tag = "QueueFullError";
+  constructor(
+    readonly currentDepth: number,
+    readonly maxDepth: number
+  ) {}
+  get message(): string {
+    return `Queue is full (${this.currentDepth}/${this.maxDepth} jobs). Please try again later.`;
+  }
+}
+
+/**
  * Default timeout in seconds if not specified in request
  */
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -222,8 +238,17 @@ const submitJobHandler = Effect.gen(function* () {
   // Parse and validate request body
   const body = yield* HttpServerRequest.schemaBodyJson(SubmitJobRequestSchema);
 
-  // Create job via repository
+  // Get repository and config
   const jobRepo = yield* JobRepository;
+  const config = yield* AppConfig;
+
+  // Check queue depth for backpressure
+  const queueDepth = yield* jobRepo.getQueueDepth();
+  if (queueDepth >= config.maxQueueDepth) {
+    return yield* Effect.fail(new QueueFullError(queueDepth, config.maxQueueDepth));
+  }
+
+  // Create job via repository
   const job = yield* jobRepo.create({
     prompt: body.prompt,
     timeoutSeconds: body.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS,
@@ -552,7 +577,7 @@ const handleListJobsErrors = <A>(
  * Error handler that converts errors to HTTP responses for POST endpoints
  */
 const handlePostErrors = <A>(
-  effect: Effect.Effect<A, AuthError | RateLimitError | JobRepositoryError | import("effect/ParseResult").ParseError | import("@effect/platform/HttpBody").HttpBodyError | import("@effect/platform/HttpServerError").RequestError, any>
+  effect: Effect.Effect<A, AuthError | RateLimitError | JobRepositoryError | QueueFullError | import("effect/ParseResult").ParseError | import("@effect/platform/HttpBody").HttpBodyError | import("@effect/platform/HttpServerError").RequestError, any>
 ) =>
   effect.pipe(
     Effect.catchTags({
@@ -568,6 +593,11 @@ const handlePostErrors = <A>(
             status: 429,
             headers: { "Retry-After": String(e.retryAfterSeconds) },
           }
+        ),
+      QueueFullError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 503 }
         ),
       JobRepositoryError: (e) =>
         HttpServerResponse.json(

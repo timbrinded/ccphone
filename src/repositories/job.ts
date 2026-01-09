@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Option } from "effect";
-import { eq, and, asc, desc, gt, lt } from "drizzle-orm";
+import { eq, and, asc, desc, gt, lt, count } from "drizzle-orm";
 import { Db, type DbClient } from "../db/client";
 import { jobs, type JobRecord, type NewJobRecord } from "../db/schema";
 import { JobStatus, type JobId } from "../schemas/job";
@@ -124,6 +124,12 @@ export interface JobRepositoryInterface {
   readonly listByApiKeyPaginated: (
     input: ListJobsPaginatedInput
   ) => Effect.Effect<ListJobsPaginatedOutput, JobRepositoryError>;
+
+  /**
+   * Get the count of jobs with status=QUEUED.
+   * Used for backpressure monitoring.
+   */
+  readonly getQueueDepth: () => Effect.Effect<number, JobRepositoryError>;
 }
 
 /**
@@ -378,6 +384,20 @@ export const JobRepositoryLive = Layer.effect(
           },
           catch: (error) =>
             new JobRepositoryError("Failed to list jobs paginated", error),
+        }),
+
+      getQueueDepth: () =>
+        Effect.tryPromise({
+          try: async () => {
+            const result = await db
+              .select({ count: count() })
+              .from(jobs)
+              .where(eq(jobs.status, JobStatus.QUEUED));
+
+            return result[0]?.count ?? 0;
+          },
+          catch: (error) =>
+            new JobRepositoryError("Failed to get queue depth", error),
         }),
     };
   })
