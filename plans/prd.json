@@ -32,7 +32,7 @@
       "Test: verifyApiKey returns true for correct key",
       "Test: verifyApiKey returns false for incorrect key"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",

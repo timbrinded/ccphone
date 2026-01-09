@@ -71,3 +71,42 @@
 - Use `decodeApiKeySync(value)` in synchronous contexts (will throw)
 - The branded type is a compile-time constraint only - at runtime it's just a string
 - When comparing ApiKey values in tests, use `String(apiKey)` to avoid type errors
+
+---
+
+## 2026-01-09 - CryptoService for API Key Hashing
+
+### Feature: Implement API key hashing with Argon2 using Effect service pattern
+
+**Files created:**
+- `src/services/crypto.ts` - CryptoService with hashApiKey and verifyApiKey
+- `test/services/crypto.spec.ts` - Test suite for crypto operations
+
+**Files modified:**
+- `src/schemas/api-key.ts` - Fixed branded type to use `Schema.brand("ApiKey")` string identifier and extract type via `typeof ApiKeySchema.Type` for proper type inference
+
+**Implementation details:**
+- Uses Bun's built-in `Bun.password.hash()` and `Bun.password.verify()` - no external dependencies needed
+- Argon2id algorithm (most secure variant)
+- `timeCost` (iterations) is configurable via `API_KEY_HASH_ROUNDS` from AppConfig
+- Salt is automatically generated and embedded in the PHC-format hash
+- Tampered/malformed hashes return `false` rather than throwing errors
+
+**Tests verify:**
+1. hashApiKey returns different hash each time due to random salt
+2. Hashes are in valid Argon2id PHC format ($argon2id$v=...$...)
+3. verifyApiKey returns true for correct key
+4. verifyApiKey returns false for incorrect key
+5. verifyApiKey returns false for tampered hash (graceful handling)
+6. Hash rounds are correctly read from AppConfig
+
+**Next steps:**
+- Create SQLite database schema for api_keys table (security)
+- Implement ApiKeyRepository service for CRUD operations (security)
+- Define Job schema with branded types (functional)
+
+**Notes for next developer:**
+- CryptoService depends on AppConfig - compose layers: `CryptoServiceLive.pipe(Layer.provide(AppConfigLive))`
+- Use `yield* CryptoService` in Effect generators to access the service
+- The ApiKey branded type must be imported from `src/schemas/api-key.ts`
+- ApiKeySchema is the schema, ApiKey is the type - schema renamed to avoid confusion
