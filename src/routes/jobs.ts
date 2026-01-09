@@ -3,7 +3,8 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "@effect/platform";
-import { Effect, Schema } from "effect";
+import { RouteContext } from "@effect/platform/HttpRouter";
+import { Effect, Option, Schema } from "effect";
 import { AuthContext, AuthError, AuthMiddleware } from "../middleware/auth";
 import {
   RateLimitError,
@@ -64,11 +65,45 @@ interface SubmitJobResponse {
 }
 
 /**
+ * Response schema for GET /api/v1/jobs/:id
+ */
+interface JobStatusResponse {
+  id: string;
+  status: string;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+  error: string | null;
+}
+
+/**
  * Error response format
  */
 interface ErrorResponse {
   error: string;
   code?: string;
+}
+
+/**
+ * Error for job not found (404)
+ */
+export class JobNotFoundError {
+  readonly _tag = "JobNotFoundError";
+  constructor(readonly jobId: string) {}
+  get message(): string {
+    return `Job not found: ${this.jobId}`;
+  }
+}
+
+/**
+ * Error for access forbidden (403)
+ */
+export class JobForbiddenError {
+  readonly _tag = "JobForbiddenError";
+  constructor(readonly jobId: string) {}
+  get message(): string {
+    return `Access denied to job: ${this.jobId}`;
+  }
 }
 
 /**
@@ -131,9 +166,75 @@ const authenticatedHandler = Effect.gen(function* () {
 });
 
 /**
- * Error handler that converts errors to HTTP responses
+ * Handler for GET /api/v1/jobs/:id
+ * Returns job status and metadata
  */
-const handleErrors = <A>(
+const getJobStatusHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    // Get authenticated context
+    const authCtx = yield* AuthContext;
+    const apiKeyRecord = authCtx.apiKeyRecord;
+
+    // Find job by ID
+    const jobRepo = yield* JobRepository;
+    const maybeJob = yield* jobRepo.findById(jobId);
+
+    // Check if job exists
+    if (Option.isNone(maybeJob)) {
+      return yield* Effect.fail(new JobNotFoundError(jobId));
+    }
+
+    const job = maybeJob.value;
+
+    // Check if job belongs to authenticated API key
+    if (job.apiKeyId !== apiKeyRecord.id) {
+      return yield* Effect.fail(new JobForbiddenError(jobId));
+    }
+
+    // Return job status
+    const response: JobStatusResponse = {
+      id: job.id,
+      status: job.status,
+      created_at: job.createdAt,
+      started_at: job.startedAt,
+      completed_at: job.completedAt,
+      error: job.error,
+    };
+
+    return yield* HttpServerResponse.json(response, { status: 200 });
+  });
+
+/**
+ * Wrap GET handler with authentication and rate limiting
+ */
+const authenticatedGetJobHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    const authMiddleware = yield* AuthMiddleware;
+    const rateLimitMiddleware = yield* RateLimitMiddleware;
+
+    // Get Authorization header from request
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const authHeader = request.headers["authorization"] ?? null;
+
+    // Authenticate
+    const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+    // Check rate limit
+    yield* rateLimitMiddleware.checkRateLimit(
+      authCtx.apiKeyRecord.id,
+      authCtx.apiKeyRecord.rateLimit
+    );
+
+    // Execute handler with AuthContext provided
+    return yield* getJobStatusHandler(jobId).pipe(
+      Effect.provideService(AuthContext, authCtx)
+    );
+  });
+
+/**
+ * Error handler that converts errors to HTTP responses for POST endpoints
+ */
+const handlePostErrors = <A>(
   effect: Effect.Effect<A, AuthError | RateLimitError | JobRepositoryError | import("effect/ParseResult").ParseError | import("@effect/platform/HttpBody").HttpBodyError | import("@effect/platform/HttpServerError").RequestError, any>
 ) =>
   effect.pipe(
@@ -175,8 +276,60 @@ const handleErrors = <A>(
   );
 
 /**
- * Jobs router with POST /api/v1/jobs endpoint
+ * Error handler that converts errors to HTTP responses for GET endpoints
+ */
+const handleGetErrors = <A>(
+  effect: Effect.Effect<A, AuthError | RateLimitError | JobRepositoryError | JobNotFoundError | JobForbiddenError | import("@effect/platform/HttpBody").HttpBodyError, any>
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      AuthError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, code: e.code } satisfies ErrorResponse,
+          { status: 401 }
+        ),
+      RateLimitError: (e) =>
+        HttpServerResponse.json(
+          { error: "Too many requests" } satisfies ErrorResponse,
+          {
+            status: 429,
+            headers: { "Retry-After": String(e.retryAfterSeconds) },
+          }
+        ),
+      JobRepositoryError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      JobNotFoundError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 404 }
+        ),
+      JobForbiddenError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 403 }
+        ),
+      HttpBodyError: (_e) =>
+        HttpServerResponse.json(
+          { error: "Internal error" } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+    })
+  );
+
+/**
+ * Jobs router with POST /api/v1/jobs and GET /api/v1/jobs/:id endpoints
  */
 export const jobsRouter = HttpRouter.empty.pipe(
-  HttpRouter.post("/api/v1/jobs", handleErrors(authenticatedHandler))
+  HttpRouter.post("/api/v1/jobs", handlePostErrors(authenticatedHandler)),
+  HttpRouter.get(
+    "/api/v1/jobs/:id",
+    Effect.gen(function* () {
+      const routeContext = yield* RouteContext;
+      const jobId = routeContext.params.id!;
+      return yield* handleGetErrors(authenticatedGetJobHandler(jobId));
+    })
+  )
 );

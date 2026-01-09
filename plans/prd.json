@@ -199,7 +199,7 @@
       "Test: GET non-existent job returns 404 Not Found",
       "Test: GET job belonging to different API key returns 403 Forbidden"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

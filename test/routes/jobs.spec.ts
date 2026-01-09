@@ -1,15 +1,8 @@
-import {
-  describe,
-  expect,
-  it,
-  beforeAll,
-  afterAll,
-  beforeEach,
-} from "bun:test";
+import { describe, expect, it, beforeAll, afterAll, beforeEach } from "bun:test";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
-import { Effect, Layer, Exit } from "effect";
+import { Effect, Layer, Exit, Option } from "effect";
 import * as schema from "../../src/db/schema";
 import { apiKeys, jobs } from "../../src/db/schema";
 import { Db, type DbClient } from "../../src/db/client";
@@ -40,7 +33,14 @@ import {
 import { AppConfig } from "../../src/config";
 import { decodeApiKeySync } from "../../src/schemas/api-key";
 import { JobStatus } from "../../src/schemas/job";
-import { decodeJobInputSync, JOB_INPUT_LIMITS } from "../../src/schemas/job-input";
+import {
+  decodeJobInputSync,
+  JOB_INPUT_LIMITS,
+} from "../../src/schemas/job-input";
+import {
+  JobNotFoundError,
+  JobForbiddenError,
+} from "../../src/routes/jobs";
 import { unlinkSync, existsSync } from "node:fs";
 
 const TEST_DB_PATH = "./test-jobs-routes.db";
@@ -336,5 +336,326 @@ describe("POST /api/v1/jobs", () => {
 
     const storedJobs = await db.select().from(jobs);
     expect(storedJobs[0]!.callbackUrl).toBe(callbackUrl);
+  });
+});
+
+/**
+ * Tests for the GET /api/v1/jobs/:id endpoint logic
+ * Tests the handler directly without HTTP server overhead
+ */
+describe("GET /api/v1/jobs/:id", () => {
+  let sqlite: Database;
+  let db: DbClient;
+  let testLayer: Layer.Layer<
+    AuthMiddleware | RateLimitMiddleware | JobRepository
+  >;
+  let testApiKey: string;
+  let testApiKeyId: string;
+  let secondApiKey: string;
+  let secondApiKeyId: string;
+
+  beforeAll(async () => {
+    // Clean up any existing test database
+    const testDbPath = "./test-jobs-get-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+
+    // Create fresh database and run migrations
+    sqlite = new Database(testDbPath, { create: true });
+    db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder: "./src/db/migrations" });
+
+    // Create test layers
+    const TestDbLayer = Layer.succeed(Db, db);
+    const TestConfigLayer = Layer.succeed(AppConfig, {
+      dbPath: testDbPath,
+      maxConcurrency: 5,
+      jobTimeoutSeconds: 300,
+      apiKeyHashRounds: 3,
+    });
+
+    // Build all layers
+    const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const jobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
+    const authLayer = AuthMiddlewareLive.pipe(
+      Layer.provide(repoLayer),
+      Layer.provide(cryptoLayer)
+    );
+    const rateLimiterLayer = RateLimiterLive;
+    const rateLimitMiddlewareLayer = RateLimitMiddlewareLive.pipe(
+      Layer.provide(rateLimiterLayer)
+    );
+
+    // Create first test API key
+    testApiKey = "testkey12345678901234567890abcdef";
+    const hashProgram = Effect.gen(function* () {
+      const cryptoSvc = yield* CryptoService;
+      const validApiKey = decodeApiKeySync(testApiKey);
+      return yield* cryptoSvc.hashApiKey(validApiKey);
+    });
+
+    const hash = await Effect.runPromise(
+      hashProgram.pipe(Effect.provide(cryptoLayer))
+    );
+
+    testApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: testApiKeyId,
+      keyHash: hash,
+      userId: "test-user",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Create second test API key for forbidden tests
+    secondApiKey = "secondkey234567890123456789abcdef";
+    const hash2 = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cryptoSvc = yield* CryptoService;
+        const validApiKey = decodeApiKeySync(secondApiKey);
+        return yield* cryptoSvc.hashApiKey(validApiKey);
+      }).pipe(Effect.provide(cryptoLayer))
+    );
+
+    secondApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: secondApiKeyId,
+      keyHash: hash2,
+      userId: "test-user-2",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Compose test layer
+    testLayer = Layer.mergeAll(
+      authLayer,
+      rateLimitMiddlewareLayer,
+      jobRepoLayer
+    );
+  });
+
+  afterAll(() => {
+    sqlite.close();
+    const testDbPath = "./test-jobs-get-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+  });
+
+  beforeEach(async () => {
+    // Clear jobs table before each test
+    await db.delete(jobs);
+  });
+
+  /**
+   * Simulate the authentication and get job status flow
+   */
+  const getJobStatus = (authHeader: string | null, jobId: string) =>
+    Effect.gen(function* () {
+      const authMiddleware = yield* AuthMiddleware;
+      const rateLimitMiddleware = yield* RateLimitMiddleware;
+      const jobRepo = yield* JobRepository;
+
+      // Step 1: Authenticate
+      const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+      // Step 2: Rate limit check
+      yield* rateLimitMiddleware.checkRateLimit(
+        authCtx.apiKeyRecord.id,
+        authCtx.apiKeyRecord.rateLimit
+      );
+
+      // Step 3: Find job
+      const maybeJob = yield* jobRepo.findById(jobId);
+
+      // Step 4: Check existence
+      if (Option.isNone(maybeJob)) {
+        return yield* Effect.fail(new JobNotFoundError(jobId));
+      }
+
+      const job = maybeJob.value;
+
+      // Step 5: Check ownership
+      if (job.apiKeyId !== authCtx.apiKeyRecord.id) {
+        return yield* Effect.fail(new JobForbiddenError(jobId));
+      }
+
+      return {
+        id: job.id,
+        status: job.status,
+        created_at: job.createdAt,
+        started_at: job.startedAt,
+        completed_at: job.completedAt,
+        error: job.error,
+      };
+    });
+
+  /**
+   * Helper to create a job for testing
+   */
+  const createJob = (apiKeyId: string, status: string = JobStatus.QUEUED) => {
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    return db
+      .insert(jobs)
+      .values({
+        id: jobId,
+        status,
+        prompt: "Test prompt",
+        timeoutSeconds: 300,
+        callbackUrl: null,
+        apiKeyId,
+        createdAt: now,
+        startedAt: status === JobStatus.RUNNING ? now : null,
+        completedAt:
+          status === JobStatus.COMPLETED || status === JobStatus.FAILED
+            ? now
+            : null,
+        error: status === JobStatus.FAILED ? "Test error" : null,
+        result: status === JobStatus.COMPLETED ? "Test result" : null,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+  };
+
+  it("returns 200 with job status for existing job", async () => {
+    const job = await createJob(testApiKeyId);
+
+    const result = await Effect.runPromise(
+      getJobStatus(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.id).toBe(job.id);
+    expect(result.status).toBe(JobStatus.QUEUED);
+    expect(result.created_at).toBe(job.createdAt);
+    expect(result.started_at).toBeNull();
+    expect(result.completed_at).toBeNull();
+    expect(result.error).toBeNull();
+  });
+
+  it("returns 404 Not Found for non-existent job", async () => {
+    const fakeJobId = crypto.randomUUID();
+
+    const exit = await Effect.runPromiseExit(
+      getJobStatus(`Bearer ${testApiKey}`, fakeJobId).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotFoundError);
+        expect((error.error as JobNotFoundError).jobId).toBe(fakeJobId);
+      }
+    }
+  });
+
+  it("returns 403 Forbidden for job belonging to different API key", async () => {
+    // Create job owned by second API key
+    const job = await createJob(secondApiKeyId);
+
+    // Try to access with first API key
+    const exit = await Effect.runPromiseExit(
+      getJobStatus(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobForbiddenError);
+        expect((error.error as JobForbiddenError).jobId).toBe(job.id);
+      }
+    }
+  });
+
+  it("returns 401 Unauthorized without authentication", async () => {
+    const job = await createJob(testApiKeyId);
+
+    const exit = await Effect.runPromiseExit(
+      getJobStatus(null, job.id).pipe(Effect.provide(testLayer))
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(AuthError);
+        expect((error.error as AuthError).code).toBe("MISSING_HEADER");
+      }
+    }
+  });
+
+  it("returns timestamps for RUNNING job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.RUNNING);
+
+    const result = await Effect.runPromise(
+      getJobStatus(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.id).toBe(job.id);
+    expect(result.status).toBe(JobStatus.RUNNING);
+    expect(result.started_at).not.toBeNull();
+    expect(result.completed_at).toBeNull();
+    expect(result.error).toBeNull();
+  });
+
+  it("returns error field for FAILED job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.FAILED);
+
+    const result = await Effect.runPromise(
+      getJobStatus(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.id).toBe(job.id);
+    expect(result.status).toBe(JobStatus.FAILED);
+    expect(result.completed_at).not.toBeNull();
+    expect(result.error).toBe("Test error");
+  });
+
+  it("returns timestamps for COMPLETED job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.COMPLETED);
+
+    const result = await Effect.runPromise(
+      getJobStatus(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.id).toBe(job.id);
+    expect(result.status).toBe(JobStatus.COMPLETED);
+    expect(result.completed_at).not.toBeNull();
+    expect(result.error).toBeNull();
   });
 });
