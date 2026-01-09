@@ -1258,3 +1258,77 @@ DB_PATH=./app.db bun src/main.ts
 - Migrations are run synchronously during startup (blocking)
 - Orphaned job recovery happens after migrations, before HTTP serving
 - Use `DB_PATH=./app.db bun start` for local development
+
+---
+
+## 2026-01-09 - Claude Code Command Construction
+
+### Feature: Build Claude Code command construction for non-interactive mode
+
+**Files created:**
+- `src/services/claude-command.ts` - Pure function for building shell-safe Claude Code CLI commands
+- `test/services/claude-command.spec.ts` - Comprehensive test suite (27 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for claude-command module
+
+**Implementation details:**
+- `buildClaudeCommand(config)` - Pure function that takes prompt and optional workspaceDir
+- Returns both:
+  - `command: string[]` - Array form for direct execution (e.g., spawn)
+  - `shellCommand: string` - Shell-safe string with proper escaping
+- Command format: `claude --print --output-format json -p '<prompt>'`
+- Optional `--cwd` flag for workspace directory
+- Shell escaping uses single-quote wrapping with escaped internal quotes (`'\''`)
+
+**Design decisions:**
+- Pure function (not Effect service) - no dependencies, no side effects
+- Dual output (array + string) allows flexible use:
+  - Array form: Use with `Bun.$` or child_process spawn (no shell escaping needed)
+  - String form: Use when running through shell or for logging
+- Single-quote escaping chosen over double-quote because:
+  - Simpler rules (only single quotes need escaping)
+  - No variable expansion (`$VAR`) or command substitution (`` `cmd` ``)
+  - Newlines, tabs, backslashes are all literal
+
+**Security considerations:**
+- All special shell characters are neutralized by single-quote wrapping
+- Command injection attempts via `;`, `|`, `&&`, etc. are safely quoted
+- Backticks and `$()` don't expand inside single quotes
+- Single quotes in user input are properly escaped with `'\''` pattern
+
+**Tests verify:**
+1. Simple prompts return valid command array and shell string
+2. Single quotes are escaped correctly (`'hello'` → `'hello'\''s'`)
+3. Double quotes pass through unchanged (safe inside single quotes)
+4. Mixed quotes are handled correctly
+5. Newlines preserved in both output forms
+6. Carriage returns handled
+7. Backticks don't cause shell expansion
+8. Dollar signs don't cause variable expansion
+9. Backslashes are literal
+10. Command injection patterns (`;`, `|`) are neutralized
+11. Unicode characters preserved
+12. Workspace directory with --cwd flag
+13. Workspace path with spaces escaped
+14. Workspace path with quotes escaped
+15. Empty prompt handled
+16. Very long prompt (10,000 chars) handled
+17. Multiple consecutive single quotes handled
+18. Null bytes preserved
+19. Tab characters preserved
+20. CLAUDE_COMMAND_DEFAULTS constants exported
+
+**Next steps:**
+- Implement Semaphore service for concurrency control (performance)
+- Build job processor worker with timeout handling (performance)
+- Implement container execution with resource limits (performance)
+
+**Notes for next developer:**
+- Import from `src/services` which re-exports all service modules
+- Use `buildClaudeCommand({ prompt })` for basic usage
+- Use `buildClaudeCommand({ prompt, workspaceDir })` to set working directory
+- The `command` array should be used with `Bun.$` tagged template or spawn
+- The `shellCommand` string is for logging or when running through a shell
+- When building the job processor, use the array form with Docker exec
+- The function is synchronous and has no dependencies - easy to unit test

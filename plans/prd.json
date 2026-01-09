@@ -270,7 +270,7 @@
       "Test: buildClaudeCommand with quotes in prompt escapes correctly",
       "Test: buildClaudeCommand with newlines in prompt handles correctly"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "performance",
