@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import {
   DockerService,
   DockerServiceLive,
@@ -12,10 +12,20 @@ import {
   DockerTimeoutError,
   type ContainerInfo,
 } from "../../src/services/docker";
+import { JsonLoggerLive } from "../../src/services/logger";
 
 // Helper to run effects with DockerService
 const runTest = <A, E>(effect: Effect.Effect<A, E, DockerService>) =>
   Effect.runPromise(effect.pipe(Effect.provide(DockerServiceLive)));
+
+// Helper to run effects with DockerService and JSON logger (for lifecycle logging tests)
+const runTestWithJsonLogger = <A, E>(effect: Effect.Effect<A, E, DockerService>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(DockerServiceLive),
+      Effect.provide(JsonLoggerLive)
+    )
+  );
 
 // Check if Docker is available
 let dockerAvailable = false;
@@ -726,6 +736,235 @@ describe("DockerService", () => {
       // Should fail quickly (< 500ms) because it's a permanent error (no retries)
       // Retry would add at least 100ms + 200ms = 300ms delay minimum
       expect(elapsed).toBeLessThan(500);
+    });
+  });
+
+  describe("lifecycle logging", () => {
+    // These tests verify that lifecycle events are logged during Docker operations
+    // The actual log output goes to console via the JsonLogger
+    // We need to provide JsonLoggerLive layer to get structured JSON output
+
+    it("logs container lifecycle events during runContainer", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      // Capture console output
+      const logEntries: string[] = [];
+      const originalLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logEntries.push(args.map(String).join(" "));
+      };
+
+      try {
+        const program = Effect.gen(function* () {
+          const docker = yield* DockerService;
+          return yield* docker.runContainer({
+            image: "alpine:latest",
+            cmd: ["echo", "lifecycle test"],
+            labels: { "ccphone.job_id": "test-job-lifecycle" },
+          });
+        });
+
+        await runTestWithJsonLogger(program);
+
+        // Check that lifecycle events were logged
+        const lifecycleLogs = logEntries.filter((entry) =>
+          entry.includes("docker_lifecycle")
+        );
+
+        // Should have create, start, wait, remove events
+        expect(lifecycleLogs.length).toBeGreaterThanOrEqual(4);
+
+        // Check for create event with job_id
+        const createLog = lifecycleLogs.find((entry) =>
+          entry.includes('"event":"create"')
+        );
+        expect(createLog).toBeDefined();
+        expect(createLog).toContain("test-job-lifecycle");
+        expect(createLog).toContain("alpine:latest");
+
+        // Check for start event
+        const startLog = lifecycleLogs.find((entry) =>
+          entry.includes('"event":"start"')
+        );
+        expect(startLog).toBeDefined();
+
+        // Check for wait event with exit_code
+        const waitLog = lifecycleLogs.find((entry) =>
+          entry.includes('"event":"wait"')
+        );
+        expect(waitLog).toBeDefined();
+        expect(waitLog).toContain('"exit_code":0');
+
+        // Check for remove event
+        const removeLog = lifecycleLogs.find((entry) =>
+          entry.includes('"event":"remove"')
+        );
+        expect(removeLog).toBeDefined();
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it("logs job_id when provided in labels", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const logEntries: string[] = [];
+      const originalLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logEntries.push(args.map(String).join(" "));
+      };
+
+      try {
+        const program = Effect.gen(function* () {
+          const docker = yield* DockerService;
+          return yield* docker.createContainer({
+            image: "alpine:latest",
+            cmd: ["echo", "test"],
+            labels: { "ccphone.job_id": "job-id-12345" },
+          });
+        });
+
+        const container = await runTestWithJsonLogger(program);
+        testContainers.push(container.id);
+
+        const createLog = logEntries.find(
+          (entry) =>
+            entry.includes("docker_lifecycle") && entry.includes('"event":"create"')
+        );
+        expect(createLog).toBeDefined();
+        expect(createLog).toContain('"job_id":"job-id-12345"');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it("logs duration_ms for lifecycle events", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const logEntries: string[] = [];
+      const originalLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logEntries.push(args.map(String).join(" "));
+      };
+
+      try {
+        const program = Effect.gen(function* () {
+          const docker = yield* DockerService;
+          return yield* docker.runContainer({
+            image: "alpine:latest",
+            cmd: ["echo", "duration test"],
+          });
+        });
+
+        await runTestWithJsonLogger(program);
+
+        const lifecycleLogs = logEntries.filter((entry) =>
+          entry.includes("docker_lifecycle")
+        );
+
+        // Each event should have duration_ms
+        for (const log of lifecycleLogs) {
+          expect(log).toContain("duration_ms");
+        }
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it("logs timeout event when container exceeds timeout", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const logEntries: string[] = [];
+      const originalLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logEntries.push(args.map(String).join(" "));
+      };
+
+      try {
+        const program = Effect.gen(function* () {
+          const docker = yield* DockerService;
+          return yield* docker.runContainer({
+            image: "alpine:latest",
+            cmd: ["sleep", "60"],
+            timeoutSeconds: 1,
+            labels: { "ccphone.job_id": "timeout-job" },
+          });
+        });
+
+        await Effect.runPromise(
+          program.pipe(
+            Effect.provide(DockerServiceLive),
+            Effect.provide(JsonLoggerLive),
+            Effect.catchAll(() => Effect.succeed(null))
+          )
+        );
+
+        // Check for timeout event
+        const timeoutLog = logEntries.find(
+          (entry) =>
+            entry.includes("docker_lifecycle") && entry.includes('"event":"timeout"')
+        );
+        expect(timeoutLog).toBeDefined();
+        expect(timeoutLog).toContain("timeout-job");
+        expect(timeoutLog).toContain("Exceeded timeout");
+      } finally {
+        console.log = originalLog;
+      }
+    }, 15000);
+
+    it("logs stop event when cancelling running container", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const logEntries: string[] = [];
+      const originalLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logEntries.push(args.map(String).join(" "));
+      };
+
+      try {
+        const program = Effect.gen(function* () {
+          const docker = yield* DockerService;
+
+          const container = yield* docker.createContainer({
+            image: "alpine:latest",
+            cmd: ["sleep", "60"],
+          });
+
+          testContainers.push(container.id);
+
+          yield* docker.startContainer(container.id);
+          yield* docker.stopContainer(container.id, 1);
+
+          return container;
+        });
+
+        await runTestWithJsonLogger(program);
+
+        // Check for stop event
+        const stopLog = logEntries.find(
+          (entry) =>
+            entry.includes("docker_lifecycle") && entry.includes('"event":"stop"')
+        );
+        expect(stopLog).toBeDefined();
+        expect(stopLog).toContain("duration_ms");
+      } finally {
+        console.log = originalLog;
+      }
     });
   });
 });

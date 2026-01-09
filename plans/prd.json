@@ -442,7 +442,7 @@
       "Test: Run job, verify container lifecycle logged",
       "Test: Cancel running job, verify container stop logged"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

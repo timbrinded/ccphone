@@ -2276,3 +2276,65 @@ docker build -t ccphone-claude-code:latest ./docker/claude-code
 - Jobs will now execute in Docker containers with proper security isolation
 - The JobProcessor creates containers using this image via `DockerService.createContainer()`
 - For end-to-end testing, ensure the image is built before starting the server
+
+---
+
+## 2026-01-09 - Docker Container Lifecycle Logging
+
+### Feature: Log Docker container lifecycle events
+
+**Files modified:**
+- `src/services/docker.ts` - Added lifecycle logging to all Docker operations
+- `test/services/docker.spec.ts` - Added comprehensive test suite for lifecycle logging (5 new tests)
+
+**Implementation details:**
+- Added `Clock` import from Effect for timing measurements
+- Created `shortContainerId(id)` helper to truncate container IDs to 12 chars for readable logs
+- Created `DockerLifecycleLogEntry` interface with typed event fields:
+  - `event`: "create" | "start" | "stop" | "remove" | "wait" | "timeout"
+  - `container_id`: Truncated container ID
+  - `job_id`: Optional, extracted from `ccphone.job_id` label
+  - `exit_code`: Optional, for wait events
+  - `duration_ms`: Operation duration in milliseconds
+  - `image`: Docker image name (for create events)
+  - `error`: Error message (for failed operations and timeouts)
+- Created `logContainerLifecycle(entry)` function using `Effect.annotateLogs` for structured JSON output
+- Modified all Docker operations to log lifecycle events:
+  - `createContainer` - logs create event with image, job_id, duration_ms
+  - `startContainer` - logs start event with duration_ms (and error on failure)
+  - `stopContainer` - logs stop event with duration_ms (and error on failure)
+  - `removeContainer` - logs remove event with duration_ms (and error on failure)
+  - `waitForContainer` - logs wait event with exit_code, duration_ms
+  - `runContainer` - logs all events including timeout event when container exceeds timeout
+
+**Log format:**
+Logs are output with `type: "docker_lifecycle"` annotation for easy filtering. Example:
+```
+timestamp=2026-01-09T19:02:28.720Z level=INFO fiber=#533 message="[Docker] Container create: 643fc5a7643c"
+  image=alpine:latest event=create container_id=643fc5a7643c duration_ms=81 type=docker_lifecycle
+```
+
+**Tests verify:**
+1. Lifecycle events logged during runContainer (create, start, wait, remove)
+2. job_id included when provided in container labels
+3. duration_ms included for all lifecycle events
+4. timeout event logged when container exceeds timeout
+5. stop event logged when cancelling running container
+
+**Testing approach:**
+- Tests use `JsonLoggerLive` layer to capture structured JSON output
+- Created `runTestWithJsonLogger` helper for tests that need to verify log content
+- Logs captured via `console.log` override to inspect JSON output
+
+**Next steps (remaining features with passes: false):**
+- Create docker-compose.yml for local development (functional)
+- Add audit logging for sensitive operations (security)
+- Add job result size limits and truncation (reliability)
+- Add result expiration and cleanup job (functional)
+
+**Notes for next developer:**
+- Lifecycle logging is automatic - no additional code needed when using DockerService
+- Logs use `Effect.annotateLogs` which integrates with the JsonLogger for structured output
+- The `type: "docker_lifecycle"` annotation allows filtering Docker events from other logs
+- Container IDs are truncated to 12 chars (matching Docker's short ID format)
+- When testing lifecycle logging, use `JsonLoggerLive` layer to get structured JSON output

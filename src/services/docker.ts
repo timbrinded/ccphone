@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Duration, Option, Schedule } from "effect";
+import { Context, Effect, Layer, Duration, Option, Schedule, Clock } from "effect";
 
 /**
  * DockerService provides secure container management for Claude Code execution.
@@ -342,11 +342,52 @@ const mapDockerState = (state: string): ContainerInfo["state"] => {
   return stateMap[state.toLowerCase()] ?? "dead";
 };
 
+// Helper to truncate container ID for readable logging
+const shortContainerId = (id: string): string => id.substring(0, 12);
+
+/**
+ * Log entry type for Docker container lifecycle events.
+ * Used for structured logging with consistent fields.
+ */
+export interface DockerLifecycleLogEntry {
+  readonly event: "create" | "start" | "stop" | "remove" | "wait" | "timeout";
+  readonly container_id: string;
+  readonly job_id?: string;
+  readonly exit_code?: number;
+  readonly duration_ms?: number;
+  readonly image?: string;
+  readonly error?: string;
+}
+
+/**
+ * Log a Docker container lifecycle event.
+ * Uses Effect.log with structured annotations for JSON logger compatibility.
+ */
+const logContainerLifecycle = (
+  entry: DockerLifecycleLogEntry
+): Effect.Effect<void> =>
+  Effect.annotateLogs(
+    Effect.log(`[Docker] Container ${entry.event}: ${entry.container_id}`),
+    {
+      type: "docker_lifecycle",
+      event: entry.event,
+      container_id: entry.container_id,
+      ...(entry.job_id && { job_id: entry.job_id }),
+      ...(entry.exit_code !== undefined && { exit_code: entry.exit_code }),
+      ...(entry.duration_ms !== undefined && { duration_ms: entry.duration_ms }),
+      ...(entry.image && { image: entry.image }),
+      ...(entry.error && { error: entry.error }),
+    }
+  );
+
 // Live implementation using Docker Engine API
 export const DockerServiceLive = Layer.succeed(DockerService, {
   createContainer: (config: ContainerConfig) =>
     withRetry(
       Effect.gen(function* () {
+        const startTime = yield* Clock.currentTimeMillis;
+        const jobId = config.labels?.["ccphone.job_id"];
+
         const body = {
           Image: config.image,
           Cmd: config.cmd,
@@ -384,6 +425,17 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
           "create container"
         );
 
+        const endTime = yield* Clock.currentTimeMillis;
+
+        // Log container creation lifecycle event
+        yield* logContainerLifecycle({
+          event: "create",
+          container_id: shortContainerId(data.Id),
+          job_id: jobId,
+          image: config.image,
+          duration_ms: endTime - startTime,
+        });
+
         return {
           id: data.Id,
           image: config.image,
@@ -396,6 +448,8 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
   startContainer: (containerId: string) =>
     withRetry(
       Effect.gen(function* () {
+        const startTime = yield* Clock.currentTimeMillis;
+
         const response = yield* dockerFetch(
           `/containers/${containerId}/start`,
           { method: "POST" }
@@ -407,6 +461,14 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             try: () => response.text(),
             catch: () => new DockerContainerError("Failed to read error", containerId),
           });
+
+          // Log failed start attempt
+          yield* logContainerLifecycle({
+            event: "start",
+            container_id: shortContainerId(containerId),
+            error: errorText,
+          });
+
           return yield* Effect.fail(
             new DockerContainerError(
               `Failed to start container: ${errorText}`,
@@ -414,6 +476,15 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             )
           );
         }
+
+        const endTime = yield* Clock.currentTimeMillis;
+
+        // Log successful container start
+        yield* logContainerLifecycle({
+          event: "start",
+          container_id: shortContainerId(containerId),
+          duration_ms: endTime - startTime,
+        });
       }).pipe(Effect.asVoid),
       "startContainer"
     ),
@@ -421,6 +492,8 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
   stopContainer: (containerId: string, timeoutSeconds = 10) =>
     withRetry(
       Effect.gen(function* () {
+        const startTime = yield* Clock.currentTimeMillis;
+
         const response = yield* dockerFetch(
           `/containers/${containerId}/stop?t=${timeoutSeconds}`,
           { method: "POST" }
@@ -432,6 +505,14 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             try: () => response.text(),
             catch: () => new DockerContainerError("Failed to read error", containerId),
           });
+
+          // Log failed stop attempt
+          yield* logContainerLifecycle({
+            event: "stop",
+            container_id: shortContainerId(containerId),
+            error: errorText,
+          });
+
           return yield* Effect.fail(
             new DockerContainerError(
               `Failed to stop container: ${errorText}`,
@@ -439,6 +520,15 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             )
           );
         }
+
+        const endTime = yield* Clock.currentTimeMillis;
+
+        // Log successful container stop
+        yield* logContainerLifecycle({
+          event: "stop",
+          container_id: shortContainerId(containerId),
+          duration_ms: endTime - startTime,
+        });
       }).pipe(Effect.asVoid),
       "stopContainer"
     ),
@@ -446,6 +536,8 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
   removeContainer: (containerId: string) =>
     withRetry(
       Effect.gen(function* () {
+        const startTime = yield* Clock.currentTimeMillis;
+
         const response = yield* dockerFetch(
           `/containers/${containerId}?force=true`,
           { method: "DELETE" }
@@ -457,6 +549,14 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             try: () => response.text(),
             catch: () => new DockerContainerError("Failed to read error", containerId),
           });
+
+          // Log failed remove attempt
+          yield* logContainerLifecycle({
+            event: "remove",
+            container_id: shortContainerId(containerId),
+            error: errorText,
+          });
+
           return yield* Effect.fail(
             new DockerContainerError(
               `Failed to remove container: ${errorText}`,
@@ -464,6 +564,15 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
             )
           );
         }
+
+        const endTime = yield* Clock.currentTimeMillis;
+
+        // Log successful container removal
+        yield* logContainerLifecycle({
+          event: "remove",
+          container_id: shortContainerId(containerId),
+          duration_ms: endTime - startTime,
+        });
       }).pipe(Effect.asVoid),
       "removeContainer"
     ),
@@ -471,6 +580,8 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
   waitForContainer: (containerId: string) =>
     withRetry(
       Effect.gen(function* () {
+        const startTime = yield* Clock.currentTimeMillis;
+
         const response = yield* dockerFetch(
           `/containers/${containerId}/wait`,
           { method: "POST" }
@@ -480,6 +591,16 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
           response,
           "wait for container"
         );
+
+        const endTime = yield* Clock.currentTimeMillis;
+
+        // Log container wait completion with exit code
+        yield* logContainerLifecycle({
+          event: "wait",
+          container_id: shortContainerId(containerId),
+          exit_code: data.StatusCode,
+          duration_ms: endTime - startTime,
+        });
 
         return data.StatusCode;
       }),
@@ -581,6 +702,9 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
 
   runContainer: (config: RunContainerConfig): Effect.Effect<ContainerResult, DockerError> =>
     Effect.gen(function* () {
+      const runStartTime = yield* Clock.currentTimeMillis;
+      const jobId = config.labels?.["ccphone.job_id"];
+
       // Default timeout of 5 minutes if not specified
       const timeoutSeconds = config.timeoutSeconds ?? 300;
       const timeoutDuration = Duration.seconds(timeoutSeconds);
@@ -612,6 +736,7 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
       };
 
       // Create container with retry for transient errors
+      const createStartTime = yield* Clock.currentTimeMillis;
       const createResponse = yield* withRetry(
         dockerFetch("/containers/create", {
           method: "POST",
@@ -627,8 +752,19 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
       );
 
       const containerId = createData.Id;
+      const createEndTime = yield* Clock.currentTimeMillis;
+
+      // Log container creation
+      yield* logContainerLifecycle({
+        event: "create",
+        container_id: shortContainerId(containerId),
+        job_id: jobId,
+        image: config.image,
+        duration_ms: createEndTime - createStartTime,
+      });
 
       // Start container with retry for transient errors
+      const startStartTime = yield* Clock.currentTimeMillis;
       const startResponse = yield* withRetry(
         dockerFetch(
           `/containers/${containerId}/start`,
@@ -642,12 +778,32 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
           try: () => startResponse.text(),
           catch: () => new DockerContainerError("Failed to read error", containerId),
         });
+
+        // Log failed start
+        yield* logContainerLifecycle({
+          event: "start",
+          container_id: shortContainerId(containerId),
+          job_id: jobId,
+          error: errorText,
+        });
+
         return yield* Effect.fail(
           new DockerContainerError(`Failed to start container: ${errorText}`, containerId)
         );
       }
 
+      const startEndTime = yield* Clock.currentTimeMillis;
+
+      // Log successful start
+      yield* logContainerLifecycle({
+        event: "start",
+        container_id: shortContainerId(containerId),
+        job_id: jobId,
+        duration_ms: startEndTime - startStartTime,
+      });
+
       // Wait for container with timeout (retry inside wait effect)
+      const waitStartTime = yield* Clock.currentTimeMillis;
       const waitEffect = withRetry(
         Effect.gen(function* () {
           const waitResponse = yield* dockerFetch(
@@ -671,15 +827,40 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
 
       // Handle timeout - force kill, clean up, and return error
       if (Option.isNone(waitResult)) {
+        const timeoutTime = yield* Clock.currentTimeMillis;
+
+        // Log timeout event
+        yield* logContainerLifecycle({
+          event: "timeout",
+          container_id: shortContainerId(containerId),
+          job_id: jobId,
+          duration_ms: timeoutTime - waitStartTime,
+          error: `Exceeded timeout of ${timeoutSeconds}s`,
+        });
+
         // Stop the container forcefully (no retry - cleanup should be best effort)
         yield* dockerFetch(`/containers/${containerId}/stop?t=5`, { method: "POST" }).pipe(
           Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
         );
 
+        // Log stop after timeout
+        yield* logContainerLifecycle({
+          event: "stop",
+          container_id: shortContainerId(containerId),
+          job_id: jobId,
+        });
+
         // Clean up: remove container (no retry - cleanup should be best effort)
         yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
           Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
         );
+
+        // Log removal after timeout
+        yield* logContainerLifecycle({
+          event: "remove",
+          container_id: shortContainerId(containerId),
+          job_id: jobId,
+        });
 
         return yield* Effect.fail(
           new DockerTimeoutError(
@@ -691,6 +872,16 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
       }
 
       const exitCode = waitResult.value;
+      const waitEndTime = yield* Clock.currentTimeMillis;
+
+      // Log wait completion with exit code
+      yield* logContainerLifecycle({
+        event: "wait",
+        container_id: shortContainerId(containerId),
+        job_id: jobId,
+        exit_code: exitCode,
+        duration_ms: waitEndTime - waitStartTime,
+      });
 
       // Get container logs with retry (container is still available since AutoRemove=false)
       const logs = yield* withRetry(
@@ -728,9 +919,19 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
       );
 
       // Clean up: remove container after getting logs (no retry - cleanup should be best effort)
+      const removeStartTime = yield* Clock.currentTimeMillis;
       yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
         Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
       );
+      const removeEndTime = yield* Clock.currentTimeMillis;
+
+      // Log container removal
+      yield* logContainerLifecycle({
+        event: "remove",
+        container_id: shortContainerId(containerId),
+        job_id: jobId,
+        duration_ms: removeEndTime - removeStartTime,
+      });
 
       return {
         containerId,
