@@ -85,7 +85,7 @@
       "Test: Request exceeding limit returns false",
       "Test: After refill interval, tokens are replenished"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",

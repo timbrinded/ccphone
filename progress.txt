@@ -261,3 +261,53 @@ Argon2 hashes include random salts, so you cannot hash the input key and do a di
 - The `AuthContext` tag is provided separately - HTTP handlers should `yield* AuthContext` to get the authenticated key
 - When testing, provide all required layers: Db, ApiKeyRepository, CryptoService, AppConfig
 - The middleware handles `null`/`undefined` headers gracefully (returns MISSING_HEADER error)
+
+---
+
+## 2026-01-09 - Token Bucket Rate Limiter Service
+
+### Feature: Implement token bucket rate limiting per API key
+
+**Files created:**
+- `src/services/rate-limiter.ts` - RateLimiter Effect.Service with token bucket algorithm
+- `src/services/index.ts` - Module re-exports for services
+- `test/services/rate-limiter.spec.ts` - Test suite for rate limiting behavior
+
+**Implementation details:**
+- Token bucket algorithm: each API key has a bucket initialized to `rate_limit` tokens
+- Tokens refill at rate of `(rate_limit / 60)` per second (e.g., rate_limit=60 = 1 token/sec)
+- Uses `Effect.Ref<Map<string, TokenBucket>>` for thread-safe in-memory state
+- `tryConsume(keyId, rateLimit)` returns `ConsumeResult`:
+  - `allowed: boolean` - whether the request should proceed
+  - `retryAfterSeconds: number` - seconds until next token (for Retry-After header)
+  - `remainingTokens: number` - tokens left after this request
+- `availableTokens(keyId)` returns current token count without consuming
+- New keys start with full bucket (rate_limit tokens)
+- Refill calculation happens atomically on each request
+
+**Design decisions:**
+- Rate limit is passed per-request from `api_keys.rate_limit` column (not from config)
+- In-memory state means rate limits reset on restart (acceptable for startup scale)
+- No persistence needed - it's a sliding window approximation, not strict accounting
+
+**Tests verify:**
+1. First N requests within limit all succeed
+2. Request exceeding limit returns `allowed: false` with retry info
+3. Different API keys have separate rate limits (isolation)
+4. Tokens replenish based on elapsed time
+5. `retryAfterSeconds` calculation is correct for different rate limits
+6. New API key starts with full bucket
+7. `availableTokens` returns 0 for unknown key
+8. `availableTokens` returns correct count after consumption
+
+**Next steps:**
+- Add rate limit middleware that returns 429 with Retry-After header (security)
+- Implement prompt input validation and sanitization (security)
+- Define Job schema with branded types (functional)
+
+**Notes for next developer:**
+- RateLimiter has no dependencies - just `RateLimiterLive` layer directly
+- Use `yield* RateLimiter` then call `limiter.tryConsume(keyId, rateLimit)`
+- Get `rateLimit` from `ApiKeyRecord.rateLimit` after authentication
+- The `retryAfterSeconds` value is ready for the `Retry-After` HTTP header
+- Consider adding Redis backend later if horizontal scaling is needed
