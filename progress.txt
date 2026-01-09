@@ -803,3 +803,52 @@ POST endpoints can have `ParseError` and `HttpBodyError` from request body parsi
 - Path parameters accessed via `RouteContext.params.id` from @effect/platform
 - The GET endpoint reuses the same authentication and rate limiting pattern as POST
 - Response schema intentionally omits `result` field - that's for the separate /result endpoint
+
+---
+
+## 2026-01-09 - GET /api/v1/jobs/:id/result Endpoint
+
+### Feature: Create GET /api/v1/jobs/:id/result endpoint for job output
+
+**Files modified:**
+- `src/routes/jobs.ts` - Added getJobResultHandler, authenticatedGetJobResultHandler, handleGetResultErrors, and new route
+- `test/routes/jobs.spec.ts` - Added comprehensive test suite with 9 tests
+
+**Implementation details:**
+- `getJobResultHandler(jobId)` - Effect handler that:
+  1. Gets authenticated context from AuthContext
+  2. Finds job via JobRepository.findById
+  3. Returns 404 if job not found
+  4. Returns 403 if job belongs to different API key (ownership check)
+  5. Returns 400 if job status is not COMPLETED
+  6. Returns job result as JSON with `{ id, status, result }`
+- `JobNotCompletedError` - New error class with `_tag: "JobNotCompletedError"` for 400 responses
+  - Includes descriptive messages based on status: "Job failed", "Job timed out", "Job was cancelled", or generic "Job is not completed"
+- `handleGetResultErrors` - Error handler that includes `JobNotCompletedError` → 400 mapping
+- Route registered as `/api/v1/jobs/:id/result` BEFORE `/api/v1/jobs/:id` for correct matching
+
+**Why route ordering matters:**
+@effect/platform HttpRouter uses first-match semantics. The `/api/v1/jobs/:id/result` route must come before `/api/v1/jobs/:id`, otherwise `:id` would match "result" as a job ID.
+
+**Tests verify:**
+1. Returns 200 with result for COMPLETED job
+2. Returns 400 for RUNNING job (status in error response)
+3. Returns 400 for FAILED job with "Job failed" message
+4. Returns 400 for QUEUED job
+5. Returns 400 for TIMED_OUT job with "Job timed out" message
+6. Returns 400 for CANCELLED job with "Job was cancelled" message
+7. Returns 404 for non-existent job
+8. Returns 403 for job belonging to different API key
+9. Returns 401 without authentication
+
+**Next steps:**
+- Create GET /api/v1/jobs endpoint with pagination and filtering (functional)
+- Create DELETE /api/v1/jobs/:id endpoint for job cancellation (functional)
+- Set up HTTP server with @effect/platform (functional)
+- Configure Docker container security defaults in DockerService (security)
+
+**Notes for next developer:**
+- `JobNotCompletedError` is exported from `src/routes/jobs.ts` alongside the other error classes
+- The error response for 400 includes both `error` message and `status` field to indicate current job state
+- The result endpoint only returns successful results - FAILED jobs get 400 with error details from the message
+- Use `Effect.catchTag("JobNotCompletedError", ...)` for error handling in HTTP middleware

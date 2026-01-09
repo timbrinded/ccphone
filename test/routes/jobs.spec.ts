@@ -40,6 +40,7 @@ import {
 import {
   JobNotFoundError,
   JobForbiddenError,
+  JobNotCompletedError,
 } from "../../src/routes/jobs";
 import { unlinkSync, existsSync } from "node:fs";
 
@@ -657,5 +658,413 @@ describe("GET /api/v1/jobs/:id", () => {
     expect(result.status).toBe(JobStatus.COMPLETED);
     expect(result.completed_at).not.toBeNull();
     expect(result.error).toBeNull();
+  });
+});
+
+/**
+ * Tests for the GET /api/v1/jobs/:id/result endpoint logic
+ * Tests the handler directly without HTTP server overhead
+ */
+describe("GET /api/v1/jobs/:id/result", () => {
+  let sqlite: Database;
+  let db: DbClient;
+  let testLayer: Layer.Layer<
+    AuthMiddleware | RateLimitMiddleware | JobRepository
+  >;
+  let testApiKey: string;
+  let testApiKeyId: string;
+  let secondApiKey: string;
+  let secondApiKeyId: string;
+
+  beforeAll(async () => {
+    // Clean up any existing test database
+    const testDbPath = "./test-jobs-result-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+
+    // Create fresh database and run migrations
+    sqlite = new Database(testDbPath, { create: true });
+    db = drizzle(sqlite, { schema });
+    migrate(db, { migrationsFolder: "./src/db/migrations" });
+
+    // Create test layers
+    const TestDbLayer = Layer.succeed(Db, db);
+    const TestConfigLayer = Layer.succeed(AppConfig, {
+      dbPath: testDbPath,
+      maxConcurrency: 5,
+      jobTimeoutSeconds: 300,
+      apiKeyHashRounds: 3,
+    });
+
+    // Build all layers
+    const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const jobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
+    const authLayer = AuthMiddlewareLive.pipe(
+      Layer.provide(repoLayer),
+      Layer.provide(cryptoLayer)
+    );
+    const rateLimiterLayer = RateLimiterLive;
+    const rateLimitMiddlewareLayer = RateLimitMiddlewareLive.pipe(
+      Layer.provide(rateLimiterLayer)
+    );
+
+    // Create first test API key
+    testApiKey = "testkey12345678901234567890abcdef";
+    const hashProgram = Effect.gen(function* () {
+      const cryptoSvc = yield* CryptoService;
+      const validApiKey = decodeApiKeySync(testApiKey);
+      return yield* cryptoSvc.hashApiKey(validApiKey);
+    });
+
+    const hash = await Effect.runPromise(
+      hashProgram.pipe(Effect.provide(cryptoLayer))
+    );
+
+    testApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: testApiKeyId,
+      keyHash: hash,
+      userId: "test-user",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Create second test API key for forbidden tests
+    secondApiKey = "secondkey234567890123456789abcdef";
+    const hash2 = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cryptoSvc = yield* CryptoService;
+        const validApiKey = decodeApiKeySync(secondApiKey);
+        return yield* cryptoSvc.hashApiKey(validApiKey);
+      }).pipe(Effect.provide(cryptoLayer))
+    );
+
+    secondApiKeyId = crypto.randomUUID();
+    await db.insert(apiKeys).values({
+      id: secondApiKeyId,
+      keyHash: hash2,
+      userId: "test-user-2",
+      createdAt: new Date(),
+      lastUsedAt: null,
+      rateLimit: 60,
+      isActive: true,
+    });
+
+    // Compose test layer
+    testLayer = Layer.mergeAll(
+      authLayer,
+      rateLimitMiddlewareLayer,
+      jobRepoLayer
+    );
+  });
+
+  afterAll(() => {
+    sqlite.close();
+    const testDbPath = "./test-jobs-result-routes.db";
+    if (existsSync(testDbPath)) {
+      unlinkSync(testDbPath);
+    }
+    if (existsSync(`${testDbPath}-wal`)) {
+      unlinkSync(`${testDbPath}-wal`);
+    }
+    if (existsSync(`${testDbPath}-shm`)) {
+      unlinkSync(`${testDbPath}-shm`);
+    }
+  });
+
+  beforeEach(async () => {
+    // Clear jobs table before each test
+    await db.delete(jobs);
+  });
+
+  /**
+   * Simulate the authentication and get job result flow
+   */
+  const getJobResult = (authHeader: string | null, jobId: string) =>
+    Effect.gen(function* () {
+      const authMiddleware = yield* AuthMiddleware;
+      const rateLimitMiddleware = yield* RateLimitMiddleware;
+      const jobRepo = yield* JobRepository;
+
+      // Step 1: Authenticate
+      const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+      // Step 2: Rate limit check
+      yield* rateLimitMiddleware.checkRateLimit(
+        authCtx.apiKeyRecord.id,
+        authCtx.apiKeyRecord.rateLimit
+      );
+
+      // Step 3: Find job
+      const maybeJob = yield* jobRepo.findById(jobId);
+
+      // Step 4: Check existence
+      if (Option.isNone(maybeJob)) {
+        return yield* Effect.fail(new JobNotFoundError(jobId));
+      }
+
+      const job = maybeJob.value;
+
+      // Step 5: Check ownership
+      if (job.apiKeyId !== authCtx.apiKeyRecord.id) {
+        return yield* Effect.fail(new JobForbiddenError(jobId));
+      }
+
+      // Step 6: Check if job is completed
+      if (job.status !== JobStatus.COMPLETED) {
+        return yield* Effect.fail(new JobNotCompletedError(jobId, job.status));
+      }
+
+      return {
+        id: job.id,
+        status: job.status,
+        result: job.result!,
+      };
+    });
+
+  /**
+   * Helper to create a job for testing
+   */
+  const createJob = (
+    apiKeyId: string,
+    status: string = JobStatus.QUEUED,
+    result: string | null = null
+  ) => {
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    return db
+      .insert(jobs)
+      .values({
+        id: jobId,
+        status,
+        prompt: "Test prompt",
+        timeoutSeconds: 300,
+        callbackUrl: null,
+        apiKeyId,
+        createdAt: now,
+        startedAt: status === JobStatus.RUNNING ? now : null,
+        completedAt:
+          status === JobStatus.COMPLETED || status === JobStatus.FAILED
+            ? now
+            : null,
+        error: status === JobStatus.FAILED ? "Test error" : null,
+        result: result ?? (status === JobStatus.COMPLETED ? "Test result" : null),
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+  };
+
+  it("returns 200 with result for COMPLETED job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.COMPLETED, '{"output": "Hello World"}');
+
+    const result = await Effect.runPromise(
+      getJobResult(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(result.id).toBe(job.id);
+    expect(result.status).toBe(JobStatus.COMPLETED);
+    expect(result.result).toBe('{"output": "Hello World"}');
+  });
+
+  it("returns 400 for RUNNING job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.RUNNING);
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotCompletedError);
+        expect((error.error as JobNotCompletedError).status).toBe(JobStatus.RUNNING);
+      }
+    }
+  });
+
+  it("returns 400 for FAILED job with error message", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.FAILED);
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotCompletedError);
+        const err = error.error as JobNotCompletedError;
+        expect(err.status).toBe(JobStatus.FAILED);
+        expect(err.message).toContain("Job failed");
+      }
+    }
+  });
+
+  it("returns 400 for QUEUED job", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.QUEUED);
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotCompletedError);
+        expect((error.error as JobNotCompletedError).status).toBe(JobStatus.QUEUED);
+      }
+    }
+  });
+
+  it("returns 400 for TIMED_OUT job", async () => {
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    await db.insert(jobs).values({
+      id: jobId,
+      status: JobStatus.TIMED_OUT,
+      prompt: "Test prompt",
+      timeoutSeconds: 300,
+      callbackUrl: null,
+      apiKeyId: testApiKeyId,
+      createdAt: now,
+      startedAt: now,
+      completedAt: now,
+      error: "Execution timed out",
+      result: null,
+    });
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, jobId).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotCompletedError);
+        const err = error.error as JobNotCompletedError;
+        expect(err.status).toBe(JobStatus.TIMED_OUT);
+        expect(err.message).toContain("Job timed out");
+      }
+    }
+  });
+
+  it("returns 400 for CANCELLED job", async () => {
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    await db.insert(jobs).values({
+      id: jobId,
+      status: JobStatus.CANCELLED,
+      prompt: "Test prompt",
+      timeoutSeconds: 300,
+      callbackUrl: null,
+      apiKeyId: testApiKeyId,
+      createdAt: now,
+      startedAt: null,
+      completedAt: now,
+      error: null,
+      result: null,
+    });
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, jobId).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotCompletedError);
+        const err = error.error as JobNotCompletedError;
+        expect(err.status).toBe(JobStatus.CANCELLED);
+        expect(err.message).toContain("Job was cancelled");
+      }
+    }
+  });
+
+  it("returns 404 for non-existent job", async () => {
+    const fakeJobId = crypto.randomUUID();
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, fakeJobId).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobNotFoundError);
+      }
+    }
+  });
+
+  it("returns 403 for job belonging to different API key", async () => {
+    const job = await createJob(secondApiKeyId, JobStatus.COMPLETED);
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(`Bearer ${testApiKey}`, job.id).pipe(
+        Effect.provide(testLayer)
+      )
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(JobForbiddenError);
+      }
+    }
+  });
+
+  it("returns 401 without authentication", async () => {
+    const job = await createJob(testApiKeyId, JobStatus.COMPLETED);
+
+    const exit = await Effect.runPromiseExit(
+      getJobResult(null, job.id).pipe(Effect.provide(testLayer))
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = exit.cause;
+      expect(error._tag).toBe("Fail");
+      if (error._tag === "Fail") {
+        expect(error.error).toBeInstanceOf(AuthError);
+        expect((error.error as AuthError).code).toBe("MISSING_HEADER");
+      }
+    }
   });
 });

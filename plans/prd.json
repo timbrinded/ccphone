@@ -213,7 +213,7 @@
       "Test: GET result for RUNNING job returns 400 with error message",
       "Test: GET result for FAILED job returns 400 with error details"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

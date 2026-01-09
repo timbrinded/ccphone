@@ -77,6 +77,15 @@ interface JobStatusResponse {
 }
 
 /**
+ * Response schema for GET /api/v1/jobs/:id/result
+ */
+interface JobResultResponse {
+  id: string;
+  status: string;
+  result: string;
+}
+
+/**
  * Error response format
  */
 interface ErrorResponse {
@@ -103,6 +112,29 @@ export class JobForbiddenError {
   constructor(readonly jobId: string) {}
   get message(): string {
     return `Access denied to job: ${this.jobId}`;
+  }
+}
+
+/**
+ * Error for job not in expected state (400)
+ */
+export class JobNotCompletedError {
+  readonly _tag = "JobNotCompletedError";
+  constructor(
+    readonly jobId: string,
+    readonly status: string
+  ) {}
+  get message(): string {
+    if (this.status === JobStatus.FAILED) {
+      return `Job failed: ${this.jobId}`;
+    }
+    if (this.status === JobStatus.TIMED_OUT) {
+      return `Job timed out: ${this.jobId}`;
+    }
+    if (this.status === JobStatus.CANCELLED) {
+      return `Job was cancelled: ${this.jobId}`;
+    }
+    return `Job is not completed (status: ${this.status}): ${this.jobId}`;
   }
 }
 
@@ -232,6 +264,74 @@ const authenticatedGetJobHandler = (jobId: string) =>
   });
 
 /**
+ * Handler for GET /api/v1/jobs/:id/result
+ * Returns job result if completed, or error details if failed
+ */
+const getJobResultHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    // Get authenticated context
+    const authCtx = yield* AuthContext;
+    const apiKeyRecord = authCtx.apiKeyRecord;
+
+    // Find job by ID
+    const jobRepo = yield* JobRepository;
+    const maybeJob = yield* jobRepo.findById(jobId);
+
+    // Check if job exists
+    if (Option.isNone(maybeJob)) {
+      return yield* Effect.fail(new JobNotFoundError(jobId));
+    }
+
+    const job = maybeJob.value;
+
+    // Check if job belongs to authenticated API key
+    if (job.apiKeyId !== apiKeyRecord.id) {
+      return yield* Effect.fail(new JobForbiddenError(jobId));
+    }
+
+    // Check if job is completed
+    if (job.status !== JobStatus.COMPLETED) {
+      return yield* Effect.fail(new JobNotCompletedError(jobId, job.status));
+    }
+
+    // Return result
+    const response: JobResultResponse = {
+      id: job.id,
+      status: job.status,
+      result: job.result!,
+    };
+
+    return yield* HttpServerResponse.json(response, { status: 200 });
+  });
+
+/**
+ * Wrap GET result handler with authentication and rate limiting
+ */
+const authenticatedGetJobResultHandler = (jobId: string) =>
+  Effect.gen(function* () {
+    const authMiddleware = yield* AuthMiddleware;
+    const rateLimitMiddleware = yield* RateLimitMiddleware;
+
+    // Get Authorization header from request
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const authHeader = request.headers["authorization"] ?? null;
+
+    // Authenticate
+    const authCtx = yield* authMiddleware.authenticate(authHeader);
+
+    // Check rate limit
+    yield* rateLimitMiddleware.checkRateLimit(
+      authCtx.apiKeyRecord.id,
+      authCtx.apiKeyRecord.rateLimit
+    );
+
+    // Execute handler with AuthContext provided
+    return yield* getJobResultHandler(jobId).pipe(
+      Effect.provideService(AuthContext, authCtx)
+    );
+  });
+
+/**
  * Error handler that converts errors to HTTP responses for POST endpoints
  */
 const handlePostErrors = <A>(
@@ -320,10 +420,67 @@ const handleGetErrors = <A>(
   );
 
 /**
- * Jobs router with POST /api/v1/jobs and GET /api/v1/jobs/:id endpoints
+ * Error handler for GET result endpoints - includes JobNotCompletedError
+ */
+const handleGetResultErrors = <A>(
+  effect: Effect.Effect<A, AuthError | RateLimitError | JobRepositoryError | JobNotFoundError | JobForbiddenError | JobNotCompletedError | import("@effect/platform/HttpBody").HttpBodyError, any>
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      AuthError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, code: e.code } satisfies ErrorResponse,
+          { status: 401 }
+        ),
+      RateLimitError: (e) =>
+        HttpServerResponse.json(
+          { error: "Too many requests" } satisfies ErrorResponse,
+          {
+            status: 429,
+            headers: { "Retry-After": String(e.retryAfterSeconds) },
+          }
+        ),
+      JobRepositoryError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+      JobNotFoundError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 404 }
+        ),
+      JobForbiddenError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message } satisfies ErrorResponse,
+          { status: 403 }
+        ),
+      JobNotCompletedError: (e) =>
+        HttpServerResponse.json(
+          { error: e.message, status: e.status } satisfies ErrorResponse & { status: string },
+          { status: 400 }
+        ),
+      HttpBodyError: (_e) =>
+        HttpServerResponse.json(
+          { error: "Internal error" } satisfies ErrorResponse,
+          { status: 500 }
+        ),
+    })
+  );
+
+/**
+ * Jobs router with POST /api/v1/jobs, GET /api/v1/jobs/:id, and GET /api/v1/jobs/:id/result endpoints
  */
 export const jobsRouter = HttpRouter.empty.pipe(
   HttpRouter.post("/api/v1/jobs", handlePostErrors(authenticatedHandler)),
+  HttpRouter.get(
+    "/api/v1/jobs/:id/result",
+    Effect.gen(function* () {
+      const routeContext = yield* RouteContext;
+      const jobId = routeContext.params.id!;
+      return yield* handleGetResultErrors(authenticatedGetJobResultHandler(jobId));
+    })
+  ),
   HttpRouter.get(
     "/api/v1/jobs/:id",
     Effect.gen(function* () {
