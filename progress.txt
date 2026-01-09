@@ -311,3 +311,63 @@ Argon2 hashes include random salts, so you cannot hash the input key and do a di
 - Get `rateLimit` from `ApiKeyRecord.rateLimit` after authentication
 - The `retryAfterSeconds` value is ready for the `Retry-After` HTTP header
 - Consider adding Redis backend later if horizontal scaling is needed
+
+---
+
+## 2026-01-09 - Rate Limit Middleware with 429 Response
+
+### Feature: Add rate limit middleware that returns 429 with Retry-After header
+
+**Files created:**
+- `src/middleware/rate-limit.ts` - RateLimitMiddleware service with 429 error handling
+- `test/middleware/rate-limit.spec.ts` - Test suite for rate limit middleware
+
+**Files modified:**
+- `src/middleware/index.ts` - Added exports for RateLimitMiddleware
+
+**Implementation details:**
+- `RateLimitMiddleware` is a Context.Tag for dependency injection
+- `RateLimitMiddlewareLive` composes with `RateLimiterLive`
+- `RateLimitError` class includes `retryAfterSeconds` for the HTTP `Retry-After` header
+- `checkRateLimit(keyId, rateLimit)` returns:
+  - Success: `ConsumeResult` with `allowed: true`
+  - Failure: `RateLimitError` with `retryAfterSeconds` for 429 response
+- Designed to be called after `AuthMiddleware` authentication
+
+**Usage pattern (HTTP handler):**
+```typescript
+Effect.gen(function* () {
+  const auth = yield* AuthMiddleware;
+  const rateLimit = yield* RateLimitMiddleware;
+
+  const ctx = yield* auth.authenticate(req.headers.get("Authorization"));
+  yield* rateLimit.checkRateLimit(ctx.apiKeyRecord.id, ctx.apiKeyRecord.rateLimit);
+
+  // Proceed with request handling...
+}).pipe(
+  Effect.catchTag("RateLimitError", (e) =>
+    Effect.succeed(new Response("Too Many Requests", {
+      status: 429,
+      headers: { "Retry-After": String(e.retryAfterSeconds) }
+    }))
+  )
+)
+```
+
+**Tests verify:**
+1. Requests within rate limit return success with ConsumeResult
+2. Requests exceeding limit return RateLimitError with retryAfterSeconds
+3. retryAfterSeconds is correct (ceil(60/rateLimit))
+4. Different API keys are rate limited independently
+5. RateLimitError has correct `_tag` for Effect error handling
+
+**Next steps:**
+- Implement prompt input validation and sanitization (security)
+- Define Job schema with branded types (functional)
+- Create SQLite schema for jobs table (functional)
+
+**Notes for next developer:**
+- RateLimitMiddleware depends on RateLimiter - compose: `RateLimitMiddlewareLive.pipe(Layer.provide(RateLimiterLive))`
+- Use `Effect.catchTag("RateLimitError", ...)` to convert to 429 HTTP response
+- The `retryAfterSeconds` value maps directly to the `Retry-After` HTTP header
+- Call after authentication to get `apiKeyRecord.id` and `apiKeyRecord.rateLimit`

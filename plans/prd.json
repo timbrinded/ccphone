@@ -97,7 +97,7 @@
       "Test: Send requests exceeding rate limit, verify 429 response",
       "Test: Verify Retry-After header contains seconds until refill"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
