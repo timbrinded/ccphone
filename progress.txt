@@ -1116,3 +1116,69 @@ The DELETE endpoint needs to stop Docker containers for RUNNING jobs. Since the 
 - The result is fire-and-forget - the effect never fails, check `result.delivered` instead
 - JobProcessor (when implemented) should call webhook after `setResult()` or `setError()`
 - Consider logging webhook delivery failures for observability
+
+---
+
+## 2026-01-09 - HTTP Server Setup with @effect/platform
+
+### Feature: Set up HTTP server with @effect/platform
+
+**Files created:**
+- `src/server.ts` - HTTP server with BunHttpServer, routes mounted, CORS middleware
+- `test/server.spec.ts` - Test suite for server configuration (9 tests)
+
+**Files modified:**
+- `src/config.ts` - Added `port` (default 3000) and `corsOrigins` (default "*") config fields
+- `test/config.spec.ts` - Added tests for new config fields
+- `test/middleware/auth.spec.ts` - Added port/corsOrigins to test config layers
+- `test/routes/jobs.spec.ts` - Added port/corsOrigins to test config layers
+
+**Implementation details:**
+- Uses `@effect/platform-bun` for BunHttpServer and BunRuntime
+- Routes mounted:
+  - `/api/v1/jobs` - All job endpoints (POST, GET, DELETE with pagination)
+  - `/health` - Simple health check endpoint returning `{ status, timestamp }`
+- CORS middleware:
+  - Parses comma-separated origins from `CORS_ORIGINS` env var
+  - Supports wildcard `*` for development
+  - Handles OPTIONS preflight requests with proper headers
+  - Adds `Access-Control-Allow-Origin`, `Vary` headers to responses
+  - `Access-Control-Max-Age: 86400` for preflight caching
+- Layer composition:
+  - ConfigLayer → DatabaseLayer → Repositories → Services → Middleware
+  - All dependencies properly composed using Effect's Layer system
+- Server entry point at `src/server.ts` - can run with `bun src/server.ts`
+
+**AppConfig additions:**
+- `port` (integer, default 3000) - HTTP server port
+- `corsOrigins` (string, default "*") - Comma-separated allowed origins
+
+**CORS behavior:**
+- `*` allows all origins (development mode)
+- Specific origins: `https://example.com,https://app.example.com`
+- Non-matching origins don't receive CORS headers (blocked by browser)
+- Preflight (OPTIONS) returns 204 with appropriate headers
+
+**Tests verify:**
+1. Default port 3000 when PORT not set
+2. Default CORS_ORIGINS as "*" when not set
+3. Can override port via config
+4. Can set specific CORS origins
+5. Health endpoint returns healthy status with timestamp
+6. CORS parses comma-separated origins correctly
+7. CORS handles wildcard origin
+8. CORS handles empty origin string
+9. Layer composition creates complete service layer
+
+**Next steps:**
+- Create main application entry point with Layer composition (functional)
+- Build Claude Code command construction for non-interactive mode (functional)
+- Implement Semaphore service for concurrency control (performance)
+
+**Notes for next developer:**
+- Run server: `DB_PATH=./app.db bun src/server.ts`
+- The server uses `import.meta.main` check for direct execution
+- `ServerLive` is the main Effect that starts the server with all dependencies
+- `ServicesLayer` is exported for testing or custom composition
+- Health endpoint is basic - comprehensive component health check (database, docker, queue) is a separate PRD item
+- /metrics endpoint not yet implemented (separate observability PRD item)

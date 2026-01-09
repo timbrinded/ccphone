@@ -47,6 +47,8 @@ describe("AppConfig", () => {
       expect(result.maxConcurrency).toBe(5);
       expect(result.jobTimeoutSeconds).toBe(300);
       expect(result.apiKeyHashRounds).toBe(3);
+      expect(result.port).toBe(3000);
+      expect(result.corsOrigins).toBe("*");
     } finally {
       // Restore environment
       if (originalDbPath !== undefined) {
@@ -63,12 +65,16 @@ describe("AppConfig", () => {
       MAX_CONCURRENCY: process.env.MAX_CONCURRENCY,
       JOB_TIMEOUT_SECONDS: process.env.JOB_TIMEOUT_SECONDS,
       API_KEY_HASH_ROUNDS: process.env.API_KEY_HASH_ROUNDS,
+      PORT: process.env.PORT,
+      CORS_ORIGINS: process.env.CORS_ORIGINS,
     };
 
     process.env.DB_PATH = "./custom.db";
     process.env.MAX_CONCURRENCY = "10";
     process.env.JOB_TIMEOUT_SECONDS = "600";
     process.env.API_KEY_HASH_ROUNDS = "5";
+    process.env.PORT = "8080";
+    process.env.CORS_ORIGINS = "https://example.com";
 
     try {
       const program = Effect.gen(function* () {
@@ -82,6 +88,8 @@ describe("AppConfig", () => {
       expect(result.maxConcurrency).toBe(10);
       expect(result.jobTimeoutSeconds).toBe(600);
       expect(result.apiKeyHashRounds).toBe(5);
+      expect(result.port).toBe(8080);
+      expect(result.corsOrigins).toBe("https://example.com");
     } finally {
       // Restore environment
       for (const [key, value] of Object.entries(originalEnv)) {

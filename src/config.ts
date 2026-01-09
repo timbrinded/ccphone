@@ -16,6 +16,10 @@ const JOB_TIMEOUT_SECONDS = Config.integer("JOB_TIMEOUT_SECONDS").pipe(
 const API_KEY_HASH_ROUNDS = Config.integer("API_KEY_HASH_ROUNDS").pipe(
   Config.withDefault(3)
 );
+const PORT = Config.integer("PORT").pipe(Config.withDefault(3000));
+const CORS_ORIGINS = Config.string("CORS_ORIGINS").pipe(
+  Config.withDefault("*")
+);
 
 // Combined configuration
 const appConfigSchema = Config.all({
@@ -23,6 +27,8 @@ const appConfigSchema = Config.all({
   maxConcurrency: MAX_CONCURRENCY,
   jobTimeoutSeconds: JOB_TIMEOUT_SECONDS,
   apiKeyHashRounds: API_KEY_HASH_ROUNDS,
+  port: PORT,
+  corsOrigins: CORS_ORIGINS,
 });
 
 // Type for the configuration
@@ -31,6 +37,8 @@ export type AppConfigShape = {
   readonly maxConcurrency: number;
   readonly jobTimeoutSeconds: number;
   readonly apiKeyHashRounds: number;
+  readonly port: number;
+  readonly corsOrigins: string;
 };
 
 // Service tag for dependency injection

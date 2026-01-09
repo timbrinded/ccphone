@@ -455,7 +455,7 @@
       "Test: CORS headers present for allowed origin",
       "Test: CORS blocked for disallowed origin"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

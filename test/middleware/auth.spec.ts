@@ -51,6 +51,8 @@ describe("AuthMiddleware", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Compose layers: AuthMiddleware needs ApiKeyRepository and CryptoService
@@ -234,6 +236,8 @@ describe("AuthMiddleware", () => {
         maxConcurrency: 5,
         jobTimeoutSeconds: 300,
         apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
       });
       const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
 

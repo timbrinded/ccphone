@@ -94,6 +94,8 @@ describe("POST /api/v1/jobs", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Build all layers
@@ -391,6 +393,8 @@ describe("GET /api/v1/jobs/:id", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Build all layers
@@ -712,6 +716,8 @@ describe("GET /api/v1/jobs/:id/result", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Build all layers
@@ -1120,6 +1126,8 @@ describe("GET /api/v1/jobs", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Build all layers
@@ -1568,6 +1576,8 @@ describe("DELETE /api/v1/jobs/:id", () => {
       maxConcurrency: 5,
       jobTimeoutSeconds: 300,
       apiKeyHashRounds: 3,
+      port: 3000,
+      corsOrigins: "*",
     });
 
     // Build all layers
