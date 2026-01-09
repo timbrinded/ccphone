@@ -1992,3 +1992,69 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - HealthService layer composition: `HealthServiceLive.pipe(Layer.provide(DatabaseLayer), Layer.provide(DockerLayer))`
 - Queue health requires JobRepository - ensure it's in the ServicesLayer
 - Component latencies are rounded to 2 decimal places (milliseconds)
+
+---
+
+## 2026-01-09 - API Key Generation CLI Command
+
+### Feature: Implement API key generation CLI command
+
+**Files created:**
+- `src/cli/generate-key.ts` - CLI tool for generating and storing API keys
+- `test/cli/generate-key.spec.ts` - Comprehensive test suite (12 tests)
+
+**Implementation details:**
+- `generateSecureApiKey(length?)` - Generates cryptographically random alphanumeric strings
+  - Uses `crypto.getRandomValues()` for secure random bytes
+  - Default length: 32 characters (meets ApiKey schema minimum)
+  - Character set: A-Z, a-z, 0-9 (62 chars)
+- `generateAndStoreApiKey(userId, rateLimit?)` - Effect that generates key, hashes it, and stores in database
+  - Generates plain key using `generateSecureApiKey()`
+  - Hashes key using `CryptoService.hashApiKey()` (Argon2id)
+  - Stores hash in database via `ApiKeyRepository.create()`
+  - Returns `{ apiKey: string, apiKeyId: string }` (plain key shown only once)
+- CLI accepts command-line arguments:
+  - `--user-id <id>` - User ID to associate with the key (default: "default")
+  - `--rate-limit <num>` - Rate limit in requests/minute (default: 60)
+  - `--help, -h` - Show help message
+- Runs migrations automatically before key generation to ensure schema exists
+- Outputs informational messages to stderr, plain key to stdout for easy capture
+
+**Usage:**
+```bash
+# Generate key for default user
+DB_PATH=./app.db bun src/cli/generate-key.ts
+
+# Generate key with custom user ID and rate limit
+DB_PATH=./app.db bun src/cli/generate-key.ts --user-id user123 --rate-limit 100
+
+# Capture key to variable
+API_KEY=$(DB_PATH=./app.db bun src/cli/generate-key.ts 2>/dev/null)
+```
+
+**Tests verify:**
+1. generateSecureApiKey generates 32-character keys by default
+2. generateSecureApiKey generates keys of custom length
+3. generateSecureApiKey generates only alphanumeric characters
+4. generateSecureApiKey generates unique keys on each call
+5. Generated key passes ApiKey schema validation
+6. generateAndStoreApiKey stores hash in database
+7. Stored hash is Argon2 format, not plain key
+8. Generated key can authenticate via CryptoService.verifyApiKey
+9. Custom rate limit is stored correctly
+10. Default rate limit (60) is used when not provided
+11. User ID is stored correctly
+12. Key is created as active by default
+
+**Next steps:**
+- Create Dockerfile for Claude Code execution environment (functional)
+- Create docker-compose.yml for local development (functional)
+- Implement Prometheus metrics endpoint (observability)
+
+**Notes for next developer:**
+- Import `generateSecureApiKey` for use in other contexts needing random API keys
+- Import `generateAndStoreApiKey` for programmatic key generation (Effect-based)
+- The CLI runs migrations automatically, so database schema is always up-to-date
+- Plain key is output to stdout for programmatic capture (`2>/dev/null` to suppress info)
+- Generated keys are 32 characters to match the ApiKey schema minimum requirement
+- The CLI depends on DB_PATH environment variable - will fail with clear error if not set

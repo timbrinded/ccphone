@@ -506,7 +506,7 @@
       "Test: Verify hashed key stored in database",
       "Test: Use generated key to authenticate API request"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
