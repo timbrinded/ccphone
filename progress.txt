@@ -569,3 +569,71 @@ The built-in URL constructor handles all edge cases: ports, query params, fragme
 - The jobs table uses plain integers for timestamps (not Date mode like api_keys.createdAt) to match the Job schema which uses Unix milliseconds
 - Status validation happens at the application layer via JobStatusSchema - the database accepts any text value
 - The composite index on (status, created_at) is crucial for queue performance - do not remove it
+
+---
+
+## 2026-01-09 - JobRepository Service for CRUD Operations
+
+### Feature: Implement JobRepository service with persistent queue semantics
+
+**Files created:**
+- `src/repositories/job.ts` - JobRepository Effect.Service with CRUD methods and queue semantics
+- `test/repositories/job.spec.ts` - Comprehensive test suite (18 tests)
+
+**Files modified:**
+- `src/repositories/index.ts` - Added exports for JobRepository
+- `test/services/rate-limiter.spec.ts` - Fixed flaky test (floating-point token refill comparison)
+
+**Implementation details:**
+- JobRepository is a Context.Tag for dependency injection
+- JobRepositoryLive is the Layer that wraps Drizzle ORM operations
+- Methods implemented:
+  - `create(input)` - Generates UUID, inserts record with status=QUEUED, returns full JobRecord
+  - `findById(id)` - Returns `Option.some(record)` or `Option.none()` for missing jobs
+  - `listByApiKey(apiKeyId)` - Returns all jobs for an API key, ordered by created_at
+  - `claimNextQueued()` - Atomic claim of oldest QUEUED job, sets status=RUNNING and startedAt
+  - `updateStatus(id, status)` - Updates job status, sets completedAt for terminal states
+  - `setResult(id, result)` - Sets result and marks job as COMPLETED
+  - `setError(id, error)` - Sets error and marks job as FAILED
+  - `findByStatus(status)` - Returns all jobs with given status (for startup recovery)
+- Uses optimistic concurrency for `claimNextQueued`:
+  1. SELECT oldest QUEUED job
+  2. UPDATE with WHERE id=X AND status=QUEUED
+  3. If 0 rows affected, another worker claimed it → return Option.none()
+- Terminal statuses (COMPLETED, FAILED, CANCELLED, TIMED_OUT) automatically set completedAt
+
+**Why optimistic concurrency?**
+SQLite doesn't support SELECT FOR UPDATE, so we use a conditional UPDATE. This is race-safe: if two workers try to claim the same job, only one succeeds (the UPDATE returns 1 row), the other gets 0 rows and retries.
+
+**Tests verify:**
+1. create inserts job with status=QUEUED
+2. create stores callback_url when provided
+3. create sets callback_url to null when not provided
+4. findById returns Option.some for existing job
+5. findById returns Option.none for non-existent job
+6. listByApiKey returns jobs belonging to the API key
+7. listByApiKey returns empty array for API key with no jobs
+8. claimNextQueued returns oldest QUEUED job and sets status=RUNNING
+9. claimNextQueued returns Option.none when no queued jobs exist
+10. claimNextQueued does not claim already running jobs
+11. updateStatus updates job status
+12. updateStatus sets completedAt for terminal status FAILED
+13. updateStatus sets completedAt for terminal status TIMED_OUT
+14. updateStatus does not set completedAt for non-terminal status RUNNING
+15. setResult sets result, status=COMPLETED, and completedAt
+16. setError sets error, status=FAILED, and completedAt
+17. findByStatus returns all jobs with the given status
+18. findByStatus returns empty array when no jobs have the status
+
+**Next steps:**
+- Build startup recovery for orphaned RUNNING jobs (functional)
+- Create POST /api/v1/jobs endpoint for job submission (functional)
+- Configure Docker container security defaults in DockerService (security)
+
+**Notes for next developer:**
+- JobRepository depends on Db - compose layers: `JobRepositoryLive.pipe(Layer.provide(DbLive))`
+- Use `yield* JobRepository` in Effect generators to access the service
+- The `claimNextQueued` method is the critical path for job processing - it's race-safe
+- The `findByStatus` method is designed for startup recovery of orphaned RUNNING jobs
+- Jobs use Unix milliseconds (integers) for timestamps, not Date objects
+- When testing, provide a test API key first (jobs have FK constraint to api_keys)

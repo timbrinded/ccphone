@@ -160,7 +160,7 @@
       "Test: claimNextQueued returns oldest QUEUED job and sets status=RUNNING",
       "Test: claimNextQueued with no queued jobs returns Option.none"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

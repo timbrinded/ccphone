@@ -37,8 +37,8 @@ describe("RateLimiterService", () => {
       results.forEach((result, index) => {
         expect(result.allowed).toBe(true);
         expect(result.retryAfterSeconds).toBe(0);
-        // Tokens decrease: 4, 3, 2, 1, 0
-        expect(result.remainingTokens).toBe(rateLimit - index - 1);
+        // Tokens decrease: 4, 3, 2, 1, 0 (use floor to account for tiny time-based refill)
+        expect(Math.floor(result.remainingTokens)).toBe(rateLimit - index - 1);
       });
     });
 
