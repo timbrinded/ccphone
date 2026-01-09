@@ -1564,3 +1564,77 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - QueueFullError is exported from `src/routes/jobs.ts` for use in tests
 - The backpressure check uses `>=` (reject at capacity, not over)
 - Consider adding metrics for queue depth monitoring (observability PRD item)
+
+---
+
+## 2026-01-09 - Graceful Shutdown with Job Draining
+
+### Feature: Implement graceful shutdown with job draining
+
+**Files created:**
+- `src/services/shutdown.ts` - ShutdownService Effect.Service with signal handlers and job draining
+- `src/middleware/shutdown.ts` - ShutdownMiddleware for checking shutdown state (not integrated yet)
+- `test/services/shutdown.spec.ts` - Comprehensive test suite (10 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for shutdown module
+- `src/middleware/index.ts` - Added exports for ShutdownMiddleware (though middleware not directly used)
+- `src/server.ts` - Added shutdown middleware to HTTP request pipeline, added ShutdownService layer
+- `src/main.ts` - Integrated ShutdownService, signal handlers, and graceful shutdown coordination
+
+**Implementation details:**
+- `ShutdownService` is a Context.Tag for dependency injection
+- `ShutdownServiceLive` manages shutdown state and signal handling
+- Key methods:
+  - `registerSignalHandlers()` - Registers SIGTERM/SIGINT handlers, returns Effect that completes when shutdown is done
+  - `isShuttingDown()` - Returns boolean for request rejection during shutdown
+  - `initiateShutdown()` - Manually trigger shutdown (for testing)
+  - `awaitShutdown()` - Block until shutdown completes
+  - `getRunningJobCount()` - Monitor jobs during draining
+- Configurable drain timeout via `SHUTDOWN_DEFAULTS.drainTimeoutSeconds` (default 30s)
+- Uses `RunningJobRegistry.getAllRunning()` to poll for in-flight jobs
+- Exponential backoff polling during drain (100ms → 1s intervals)
+
+**HTTP request rejection during shutdown:**
+- `createShutdownMiddleware` wraps all routes
+- Returns 503 Service Unavailable with `Retry-After: 30` header
+- Health endpoint (`/health`) is exempted - allows load balancers to detect shutdown state
+
+**Signal handling flow:**
+1. SIGTERM/SIGINT received → handler triggered
+2. `shuttingDown` Ref set to true → new requests get 503
+3. Poll `RunningJobRegistry` until empty or timeout
+4. Complete `shutdownComplete` Deferred
+5. Main program interrupts server fiber and exits
+
+**Design decisions:**
+- Uses Effect's `Ref` for thread-safe shutdown state
+- Uses Effect's `Deferred` for completion coordination
+- Drain timeout prevents hanging forever if jobs are stuck
+- Health endpoint exempted so load balancers can detect shutdown
+- Fire-and-forget pattern - continues even if drain fails
+
+**Tests verify:**
+1. isShuttingDown returns false initially
+2. isShuttingDown returns true after initiateShutdown
+3. Shutdown drains running jobs before completing
+4. Completes immediately when no running jobs
+5. Ignores duplicate shutdown calls
+6. getRunningJobCount returns 0 when no jobs
+7. getRunningJobCount returns correct count
+8. awaitShutdown blocks until shutdown initiated and complete
+9. Drain times out if jobs don't complete within timeout period
+10. Default drain timeout is 30 seconds
+
+**Next steps:**
+- Add database connection health check with retry (reliability)
+- Add Docker daemon health check (reliability)
+- Implement container cleanup on crash/restart (reliability)
+
+**Notes for next developer:**
+- ShutdownService depends on RunningJobRegistry - compose layers appropriately
+- The shutdown middleware is applied in server.ts before CORS middleware
+- Use `yield* ShutdownService` in Effect generators to access the service
+- For testing shutdown behavior, use `initiateShutdown()` instead of sending signals
+- The `awaitShutdown()` method blocks until shutdown completes - useful for tests
+- Database connection closing happens automatically when process exits (not explicitly handled)

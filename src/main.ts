@@ -35,6 +35,8 @@ import {
   RateLimiterLive,
   RunningJobRegistry,
   RunningJobRegistryLive,
+  ShutdownService,
+  ShutdownServiceLive,
   StartupService,
   StartupServiceLive,
   WebhookService,
@@ -95,6 +97,9 @@ const WebhookLayer = WebhookServiceLive;
 // Startup service depends on job repository
 const StartupLayer = StartupServiceLive.pipe(Layer.provide(JobRepoLayer));
 
+// Shutdown service depends on running job registry
+const ShutdownLayer = ShutdownServiceLive.pipe(Layer.provide(RegistryLayer));
+
 /**
  * Layer 5: Middleware
  * Auth middleware depends on repositories and crypto
@@ -121,6 +126,7 @@ const AppLayer = Layer.mergeAll(
   RegistryLayer,
   WebhookLayer,
   StartupLayer,
+  ShutdownLayer,
   AuthLayer,
   RateLimitLayer
 );
@@ -157,26 +163,35 @@ const runStartupTasks = Effect.gen(function* () {
 
 /**
  * Main application program
- * Runs startup tasks, then starts the HTTP server
+ * Runs startup tasks, then starts the HTTP server with graceful shutdown
  */
 const mainProgram = Effect.gen(function* () {
   // Run startup tasks first
   yield* runStartupTasks;
 
-  // Get config for server
+  // Get config and services
   const config = yield* AppConfig;
+  const shutdownService = yield* ShutdownService;
 
   // Start HTTP server
   console.log(`[Server] Starting on http://localhost:${config.port}`);
   console.log(`[Server] CORS origins: ${config.corsOrigins}`);
   console.log("[Server] Press Ctrl+C to stop\n");
 
-  // The makeServer effect runs forever serving HTTP requests
-  yield* makeServer({
-    port: config.port,
-    corsOrigins: config.corsOrigins,
-    dbPath: config.dbPath,
-  });
+  // Fork the server to run concurrently with signal handling
+  const serverFiber = yield* Effect.fork(
+    makeServer({
+      port: config.port,
+      corsOrigins: config.corsOrigins,
+      dbPath: config.dbPath,
+    })
+  );
+
+  // Register signal handlers and wait for shutdown
+  yield* shutdownService.registerSignalHandlers();
+
+  // After shutdown completes, interrupt the server fiber
+  yield* Fiber.interrupt(serverFiber);
 });
 
 /**

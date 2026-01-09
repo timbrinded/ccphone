@@ -337,7 +337,7 @@
       "Test: Send SIGTERM during running job, verify job completes before exit",
       "Test: Send SIGTERM, verify new requests return 503"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",

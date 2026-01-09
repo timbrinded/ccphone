@@ -23,6 +23,10 @@ import {
   RunningJobRegistry,
   RunningJobRegistryLive,
 } from "./services/running-job-registry";
+import {
+  ShutdownService,
+  ShutdownServiceLive,
+} from "./services/shutdown";
 import { jobsRouter } from "./routes/jobs";
 
 /**
@@ -55,6 +59,40 @@ const healthHandler = Effect.gen(function* () {
 const healthRouter = HttpRouter.empty.pipe(
   HttpRouter.get("/health", healthHandler)
 );
+
+/**
+ * Shutdown middleware factory
+ * Returns 503 Service Unavailable for non-health endpoints during shutdown
+ * Note: The middleware adds ShutdownService as a dependency to the router
+ */
+const createShutdownMiddleware = <E, R>(
+  httpApp: HttpRouter.HttpRouter<E, R>
+) =>
+  pipe(
+    httpApp,
+    HttpRouter.use((handler) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const shutdownService = yield* ShutdownService;
+        const isShuttingDown = yield* shutdownService.isShuttingDown();
+
+        // Allow health check to pass through during shutdown
+        // This lets load balancers detect shutdown state
+        const url = new URL(request.url, "http://localhost");
+        if (isShuttingDown && url.pathname !== "/health") {
+          return yield* HttpServerResponse.json(
+            { error: "Server is shutting down" },
+            {
+              status: 503,
+              headers: { "Retry-After": "30" },
+            }
+          );
+        }
+
+        return yield* handler;
+      })
+    )
+  );
 
 /**
  * CORS middleware factory
@@ -172,6 +210,9 @@ const DockerLayer = DockerServiceLive;
 // Running job registry - no dependencies
 const RegistryLayer = RunningJobRegistryLive;
 
+// Shutdown service - depends on running job registry
+const ShutdownLayer = ShutdownServiceLive.pipe(Layer.provide(RegistryLayer));
+
 /**
  * All services needed by the HTTP handlers
  */
@@ -181,7 +222,8 @@ const ServicesLayer = Layer.mergeAll(
   RateLimitLayer,
   JobRepoLayer,
   DockerLayer,
-  RegistryLayer
+  RegistryLayer,
+  ShutdownLayer
 );
 
 /**
@@ -195,11 +237,15 @@ const makeServer = (config: {
 }) => {
   const corsMiddleware = createCorsMiddleware(config.corsOrigins);
 
-  // Apply CORS middleware to router
-  const routerWithCors = corsMiddleware(appRouter);
+  // Apply middlewares to router (shutdown first, then CORS)
+  const routerWithMiddleware = pipe(
+    appRouter,
+    createShutdownMiddleware,
+    corsMiddleware
+  );
 
   // Create the HTTP application with logging
-  const app = pipe(routerWithCors, HttpMiddleware.logger);
+  const app = pipe(routerWithMiddleware, HttpMiddleware.logger);
 
   console.log(`Starting CCPhone server on port ${config.port}...`);
   console.log(`CORS origins: ${config.corsOrigins}`);
