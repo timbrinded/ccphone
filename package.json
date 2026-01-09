@@ -1,0 +1,17 @@
+{
+  "name": "ccphone",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "ralph":"./scripts/ralph.sh 5",
+    "typecheck": "tsgo --extendedDiagnostics --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@typescript/native-preview": "^7.0.0-dev.20260109.1"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}

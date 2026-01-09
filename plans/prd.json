@@ -1,0 +1,546 @@
+[
+  {
+    "category": "security",
+    "description": "Define AppConfig service using Effect.Config for environment-based configuration",
+    "steps": [
+      "Create src/config.ts with Effect.Config.all for DB_PATH, MAX_CONCURRENCY, JOB_TIMEOUT_SECONDS, API_KEY_HASH_ROUNDS",
+      "Define ConfigError for missing required config",
+      "Run application without DB_PATH env var, verify ConfigError is raised",
+      "Run application with DB_PATH=./test.db, verify config loads successfully"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Create ApiKey branded type and validation schema using @effect/schema",
+    "steps": [
+      "Create src/schemas/api-key.ts with ApiKey branded type (string, min 32 chars, alphanumeric)",
+      "Export ApiKey schema with encode/decode functions",
+      "Test: Schema.decodeUnknown with valid 32-char key succeeds",
+      "Test: Schema.decodeUnknown with 20-char key fails with ParseError",
+      "Test: Schema.decodeUnknown with special characters fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement API key hashing with Argon2 using Effect service pattern",
+    "steps": [
+      "Create src/services/crypto.ts with CryptoService interface: hashApiKey, verifyApiKey",
+      "Implement using argon2 package with configurable rounds from AppConfig",
+      "Test: hashApiKey returns different hash each time (salt)",
+      "Test: verifyApiKey returns true for correct key",
+      "Test: verifyApiKey returns false for incorrect key"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Create SQLite database schema for api_keys table",
+    "steps": [
+      "Create src/db/schema.ts with api_keys table definition using Drizzle ORM",
+      "Fields: id (uuid), key_hash (text), user_id (text), created_at (timestamp), last_used_at (timestamp), rate_limit (integer), is_active (boolean)",
+      "Create migration file in src/db/migrations/",
+      "Run migration against test database, verify table exists with correct columns",
+      "Query sqlite_master, verify api_keys table schema matches definition"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement ApiKeyRepository service for CRUD operations",
+    "steps": [
+      "Create src/repositories/api-key.ts with ApiKeyRepository Effect.Service",
+      "Implement: create, findByHash, updateLastUsed, deactivate methods",
+      "Test: create inserts row and returns ApiKey record",
+      "Test: findByHash returns Option.some for existing key",
+      "Test: findByHash returns Option.none for non-existent key",
+      "Test: deactivate sets is_active=false"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Build API key authentication middleware for HTTP requests",
+    "steps": [
+      "Create src/middleware/auth.ts with authMiddleware Effect function",
+      "Extract Bearer token from Authorization header",
+      "Iterate stored key hashes, verify against provided key",
+      "Attach ApiKeyContext to request on success",
+      "Test: Request without Authorization header returns 401 Unauthorized",
+      "Test: Request with invalid Bearer token returns 401 Unauthorized",
+      "Test: Request with valid Bearer token attaches context and continues"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement token bucket rate limiting per API key",
+    "steps": [
+      "Create src/services/rate-limiter.ts with RateLimiterService",
+      "Use Effect.Ref to store token counts per key_id",
+      "Implement: tryConsume(keyId) returns Effect<boolean>",
+      "Refill tokens based on configured rate from api_keys.rate_limit",
+      "Test: First N requests within limit succeed",
+      "Test: Request exceeding limit returns false",
+      "Test: After refill interval, tokens are replenished"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Add rate limit middleware that returns 429 with Retry-After header",
+    "steps": [
+      "Create src/middleware/rate-limit.ts composable with authMiddleware",
+      "Call RateLimiterService.tryConsume with authenticated key_id",
+      "On failure, return 429 Too Many Requests with Retry-After header",
+      "Test: Send requests exceeding rate limit, verify 429 response",
+      "Test: Verify Retry-After header contains seconds until refill"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement prompt input validation and sanitization",
+    "steps": [
+      "Create src/schemas/job-input.ts with JobInput schema",
+      "Validate: prompt (string, max 100000 chars), timeout_seconds (optional, 10-600), callback_url (optional, valid https URL)",
+      "Test: Prompt exceeding 100000 chars fails validation",
+      "Test: timeout_seconds=5 fails (below minimum)",
+      "Test: callback_url with http:// fails (must be https)",
+      "Test: Valid input passes all validations"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Configure Docker container security defaults in DockerService",
+    "steps": [
+      "Create src/services/docker.ts with DockerService interface",
+      "Set container defaults: NetworkDisabled=true, ReadonlyRootfs=true, AutoRemove=true",
+      "Set resource limits: Memory=512MB, CpuCount=1, PidsLimit=100",
+      "Expose configuration for workdir tmpfs mount",
+      "Test: Create container, inspect config shows NetworkDisabled=true",
+      "Test: Create container, inspect shows memory limit 512MB"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Define Job schema with all required fields using @effect/schema",
+    "steps": [
+      "Create src/schemas/job.ts with Job schema",
+      "Fields: id (JobId branded UUID), status (enum: QUEUED|RUNNING|COMPLETED|FAILED|CANCELLED|TIMED_OUT), prompt, timeout_seconds, callback_url, api_key_id, created_at, started_at, completed_at, error, result",
+      "Export JobStatus enum type",
+      "Test: Schema.decodeUnknown with valid job object succeeds",
+      "Test: Schema.decodeUnknown with invalid status fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create SQLite schema for jobs table with foreign key to api_keys",
+    "steps": [
+      "Add jobs table to src/db/schema.ts",
+      "Fields: id, status, prompt, timeout_seconds, callback_url, api_key_id (FK), created_at, started_at, completed_at, error, result",
+      "Add index on api_key_id and status for efficient queries",
+      "Create migration file",
+      "Run migration, verify table exists with foreign key constraint"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement JobRepository service with persistent queue semantics",
+    "steps": [
+      "Create src/repositories/job.ts with JobRepository Effect.Service",
+      "Implement: create, findById, listByApiKey, claimNextQueued (atomic status update), updateStatus, setResult, setError",
+      "claimNextQueued uses SELECT FOR UPDATE pattern (or SQLite transaction)",
+      "Test: create inserts job with status=QUEUED",
+      "Test: claimNextQueued returns oldest QUEUED job and sets status=RUNNING",
+      "Test: claimNextQueued with no queued jobs returns Option.none"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build startup recovery for orphaned RUNNING jobs",
+    "steps": [
+      "Create src/services/startup.ts with StartupService",
+      "On application start, query all jobs with status=RUNNING",
+      "Update each to status=FAILED with error='Process terminated unexpectedly'",
+      "Test: Insert job with status=RUNNING, start application, verify status=FAILED",
+      "Test: Insert job with status=QUEUED, start application, verify status unchanged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create POST /api/v1/jobs endpoint for job submission",
+    "steps": [
+      "Create src/routes/jobs.ts with submitJob handler",
+      "Parse and validate request body with JobInput schema",
+      "Create job record via JobRepository.create",
+      "Return 202 Accepted with { id, status: 'QUEUED' }",
+      "Test: POST valid job returns 202 with job ID",
+      "Test: POST invalid prompt (too long) returns 400 Bad Request",
+      "Test: POST without authentication returns 401 Unauthorized"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create GET /api/v1/jobs/:id endpoint for job status",
+    "steps": [
+      "Add getJobStatus handler to src/routes/jobs.ts",
+      "Validate job belongs to authenticated API key",
+      "Return job status, timestamps, and error if present",
+      "Test: GET existing job returns status object",
+      "Test: GET non-existent job returns 404 Not Found",
+      "Test: GET job belonging to different API key returns 403 Forbidden"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create GET /api/v1/jobs/:id/result endpoint for job output",
+    "steps": [
+      "Add getJobResult handler to src/routes/jobs.ts",
+      "Return 404 if job not found or not owned",
+      "Return 400 if job status not COMPLETED",
+      "Return result as JSON with Content-Type: application/json",
+      "Test: GET result for COMPLETED job returns JSON result",
+      "Test: GET result for RUNNING job returns 400 with error message",
+      "Test: GET result for FAILED job returns 400 with error details"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create GET /api/v1/jobs endpoint with pagination and filtering",
+    "steps": [
+      "Add listJobs handler to src/routes/jobs.ts",
+      "Accept query params: status (optional), cursor (optional), limit (default 20, max 100)",
+      "Return only jobs belonging to authenticated API key",
+      "Return { jobs: [...], next_cursor: string | null }",
+      "Test: GET /jobs returns paginated list",
+      "Test: GET /jobs?status=COMPLETED filters by status",
+      "Test: GET /jobs?cursor=xxx returns next page"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create DELETE /api/v1/jobs/:id endpoint for job cancellation",
+    "steps": [
+      "Add cancelJob handler to src/routes/jobs.ts",
+      "Validate job ownership",
+      "If status=QUEUED, update to CANCELLED",
+      "If status=RUNNING, signal DockerService to stop container",
+      "Return 200 OK with updated job status",
+      "Test: DELETE queued job returns status=CANCELLED",
+      "Test: DELETE completed job returns 400 (cannot cancel)",
+      "Test: DELETE running job stops container and returns CANCELLED"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement webhook callback on job completion",
+    "steps": [
+      "Create src/services/webhook.ts with WebhookService",
+      "On job completion (success or failure), POST to callback_url if provided",
+      "Include job_id, status, result or error in payload",
+      "Implement retry with exponential backoff (3 attempts)",
+      "Test: Complete job with callback_url, verify POST request sent",
+      "Test: Callback fails, verify retry after delay",
+      "Test: Job without callback_url does not trigger webhook"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build Claude Code command construction for non-interactive mode",
+    "steps": [
+      "Create src/services/claude-command.ts with buildClaudeCommand function",
+      "Generate: claude --print --output-format json -p '<prompt>'",
+      "Escape prompt for shell safety",
+      "Support optional workspace directory mount",
+      "Test: buildClaudeCommand with simple prompt returns valid command",
+      "Test: buildClaudeCommand with quotes in prompt escapes correctly",
+      "Test: buildClaudeCommand with newlines in prompt handles correctly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Implement Semaphore service for concurrency control",
+    "steps": [
+      "Create src/services/semaphore.ts with ConcurrencySemaphore Effect.Service",
+      "Initialize with MAX_CONCURRENCY permits from AppConfig",
+      "Expose: acquire, release, availablePermits methods",
+      "Test: acquire 5 times succeeds (with MAX_CONCURRENCY=5)",
+      "Test: 6th acquire blocks until release",
+      "Test: availablePermits returns correct count"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Build job processor worker with timeout handling",
+    "steps": [
+      "Create src/services/job-processor.ts with JobProcessor Effect.Service",
+      "Poll JobRepository.claimNextQueued at configurable interval",
+      "Wrap execution in Effect.timeout based on job.timeout_seconds",
+      "On timeout, update status=TIMED_OUT and stop container",
+      "Test: Submit job with 5s timeout, execution takes 10s, verify TIMED_OUT status",
+      "Test: Submit job with 30s timeout, execution completes in 5s, verify COMPLETED"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Implement container execution with resource limits",
+    "steps": [
+      "Add runContainer method to DockerService",
+      "Create container with configured resource limits",
+      "Stream stdout/stderr to result buffer",
+      "Wait for exit, capture exit code",
+      "Force kill if timeout exceeded",
+      "Test: Run container, verify output captured",
+      "Test: Run container exceeding memory limit, verify OOM killed",
+      "Test: Run container exceeding timeout, verify force killed"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Add queue depth monitoring and backpressure",
+    "steps": [
+      "Add getQueueDepth method to JobRepository",
+      "Return count of jobs with status=QUEUED",
+      "In submitJob endpoint, reject with 503 if queue depth > MAX_QUEUE_DEPTH",
+      "Test: Submit MAX_QUEUE_DEPTH jobs, verify all accepted",
+      "Test: Submit one more job, verify 503 Service Unavailable"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Implement graceful shutdown with job draining",
+    "steps": [
+      "Create src/services/shutdown.ts with ShutdownService",
+      "Register SIGTERM/SIGINT handlers",
+      "Stop accepting new HTTP requests",
+      "Wait for running jobs to complete (with configurable timeout)",
+      "Close database connections",
+      "Test: Send SIGTERM during running job, verify job completes before exit",
+      "Test: Send SIGTERM, verify new requests return 503"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Add database connection health check with retry",
+    "steps": [
+      "Create src/services/health.ts with HealthService",
+      "Implement dbHealthCheck that runs SELECT 1",
+      "Retry 3 times with exponential backoff on failure",
+      "Test: With healthy DB, health check passes",
+      "Test: With DB file deleted, health check fails after retries"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Add Docker daemon health check",
+    "steps": [
+      "Add dockerHealthCheck to HealthService",
+      "Call Docker ping endpoint",
+      "Test: With Docker running, health check passes",
+      "Test: With Docker stopped, health check fails with appropriate error"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Implement container cleanup on crash/restart",
+    "steps": [
+      "On startup, list all containers with project label",
+      "Stop and remove any orphaned containers",
+      "Log cleanup actions for debugging",
+      "Test: Create orphaned container with label, restart app, verify container removed"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Add error recovery for Docker API failures",
+    "steps": [
+      "Wrap Docker API calls in Effect.retry with policy",
+      "Retry transient errors (connection reset, timeout)",
+      "Don't retry permanent errors (image not found)",
+      "Test: Simulate connection reset, verify retry succeeds",
+      "Test: Image not found error fails immediately without retry"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Configure structured JSON logging with request correlation",
+    "steps": [
+      "Create src/services/logger.ts using Effect Logger",
+      "Output JSON format: { timestamp, level, message, correlation_id, ... }",
+      "Generate correlation ID per request in middleware",
+      "Test: Make request, verify logs include correlation_id",
+      "Test: Verify timestamp in ISO8601 format"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Create GET /health endpoint with component status",
+    "steps": [
+      "Add health route to src/routes/health.ts",
+      "Return { status: 'healthy'|'unhealthy', components: { database, docker, queue } }",
+      "Each component shows status and latency",
+      "Test: With all components healthy, returns 200 with status=healthy",
+      "Test: With database down, returns 503 with database.status=unhealthy"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Implement Prometheus metrics endpoint",
+    "steps": [
+      "Create src/routes/metrics.ts with GET /metrics handler",
+      "Track: ccphone_jobs_submitted_total, ccphone_jobs_completed_total, ccphone_jobs_failed_total",
+      "Track: ccphone_job_duration_seconds histogram, ccphone_queue_depth gauge",
+      "Test: Submit and complete job, verify counter incremented",
+      "Test: Verify metrics in Prometheus text format"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Add request/response logging middleware",
+    "steps": [
+      "Create src/middleware/request-logger.ts",
+      "Log: method, path, status_code, duration_ms, correlation_id",
+      "Exclude sensitive headers (Authorization)",
+      "Test: Make request, verify log entry with all fields",
+      "Test: Verify Authorization header not logged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Log Docker container lifecycle events",
+    "steps": [
+      "Add logging to DockerService for: container create, start, stop, remove",
+      "Include container_id, job_id, exit_code, duration",
+      "Test: Run job, verify container lifecycle logged",
+      "Test: Cancel running job, verify container stop logged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Set up HTTP server with @effect/platform",
+    "steps": [
+      "Create src/server.ts with HttpServer.serve",
+      "Mount routes: /api/v1/jobs, /health, /metrics",
+      "Configure CORS for allowed origins from AppConfig",
+      "Test: Server starts on configured port",
+      "Test: CORS headers present for allowed origin",
+      "Test: CORS blocked for disallowed origin"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create main application entry point with Layer composition",
+    "steps": [
+      "Create src/main.ts as entry point",
+      "Compose layers: ConfigLayer -> DbLayer -> RepositoryLayer -> ServiceLayer -> HttpLayer",
+      "Run Effect.runFork with full application",
+      "Test: npm start launches server successfully",
+      "Test: Server responds to /health endpoint"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Dockerfile for Claude Code execution environment",
+    "steps": [
+      "Create docker/claude-code/Dockerfile based on node:20-slim",
+      "Install Claude Code CLI globally",
+      "Set up non-root user 'claude'",
+      "Configure ANTHROPIC_API_KEY as environment variable",
+      "Test: Build image successfully",
+      "Test: Run container with echo prompt, verify output"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create docker-compose.yml for local development",
+    "steps": [
+      "Create docker-compose.yml with services: app, claude-code-image (build only)",
+      "Mount SQLite database volume for persistence",
+      "Configure environment variables",
+      "Test: docker-compose up starts application",
+      "Test: Submit job via API, verify execution in container"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement API key generation CLI command",
+    "steps": [
+      "Create src/cli/generate-key.ts",
+      "Generate cryptographically random 32-char key",
+      "Hash and store in database",
+      "Output plain key to stdout (shown only once)",
+      "Test: Run command, verify key returned",
+      "Test: Verify hashed key stored in database",
+      "Test: Use generated key to authenticate API request"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Add audit logging for sensitive operations",
+    "steps": [
+      "Create src/services/audit.ts with AuditService",
+      "Log: API key creation, job submission, job cancellation",
+      "Include: actor (api_key_id), action, resource_id, timestamp, ip_address",
+      "Test: Submit job, verify audit log entry created",
+      "Test: Cancel job, verify audit log entry with cancellation action"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Add job result size limits and truncation",
+    "steps": [
+      "Configure MAX_RESULT_SIZE in AppConfig (default 10MB)",
+      "Truncate results exceeding limit, add truncation notice",
+      "Test: Job produces 5MB output, verify full result stored",
+      "Test: Job produces 15MB output, verify truncated to 10MB with notice"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add result expiration and cleanup job",
+    "steps": [
+      "Add RESULT_RETENTION_DAYS to AppConfig (default 7)",
+      "Create scheduled cleanup Effect that runs daily",
+      "Delete results for jobs older than retention period",
+      "Test: Create job 10 days ago, run cleanup, verify result deleted",
+      "Test: Create job 3 days ago, run cleanup, verify result retained"
+    ],
+    "passes": false
+  }
+]

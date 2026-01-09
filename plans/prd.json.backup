@@ -1,0 +1,630 @@
+[
+  {
+    "category": "security",
+    "description": "API key authentication - Valid key grants access",
+    "steps": [
+      "Create an API key via POST /api-keys",
+      "Send POST /jobs with valid API key in Authorization header",
+      "Verify request is accepted with 201 Created response",
+      "Verify job is created with pending status",
+      "Verify response includes job ID and status URL"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "API key authentication - Missing key returns 401",
+    "steps": [
+      "Send POST /jobs without Authorization header",
+      "Verify response is 401 Unauthorized",
+      "Verify response body contains error code 'MISSING_API_KEY'",
+      "Verify no job is created in the system"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "API key authentication - Invalid key returns 401",
+    "steps": [
+      "Send POST /jobs with malformed API key",
+      "Verify response is 401 Unauthorized",
+      "Verify response body contains error code 'INVALID_API_KEY'",
+      "Send POST /jobs with non-existent but valid format key",
+      "Verify same 401 response without information leakage"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "API key authentication - Revoked key returns 403",
+    "steps": [
+      "Create and then revoke an API key via DELETE /api-keys/:id",
+      "Send POST /jobs with the revoked API key",
+      "Verify response is 403 Forbidden",
+      "Verify response body contains error code 'API_KEY_REVOKED'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Rate limiting - Per-key rate limit enforcement",
+    "steps": [
+      "Create API key with rate limit of 10 requests per minute",
+      "Send 10 requests in rapid succession",
+      "Verify all 10 requests are accepted",
+      "Send 11th request within the same minute",
+      "Verify response is 429 Too Many Requests",
+      "Verify response includes Retry-After header"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Rate limiting - Different keys have independent limits",
+    "steps": [
+      "Create two API keys with same rate limits",
+      "Exhaust rate limit for key-A",
+      "Verify key-A receives 429 Too Many Requests",
+      "Send request with key-B immediately after",
+      "Verify key-B request succeeds"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Container isolation - Prevent container escape",
+    "steps": [
+      "Submit job with prompt attempting to access host filesystem",
+      "Verify container cannot access files outside mounted workspace",
+      "Submit job attempting to access Docker socket",
+      "Verify Docker socket is not mounted in container",
+      "Verify container runs as non-root user"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Container isolation - Resource limits enforcement",
+    "steps": [
+      "Configure container memory limit of 2GB",
+      "Submit job that attempts to allocate excessive memory",
+      "Verify container is OOM-killed or constrained",
+      "Configure container CPU limit",
+      "Verify container cannot exceed CPU allocation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Input validation - Prevent injection in prompts",
+    "steps": [
+      "Submit job with prompt containing shell metacharacters",
+      "Verify prompt is properly escaped when passed to container",
+      "Submit job with extremely long prompt (>1MB)",
+      "Verify request is rejected with size limit error"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Input validation - Validate tool names",
+    "steps": [
+      "Submit job with valid allowedTools: ['Read', 'Bash', 'Write']",
+      "Verify job is accepted",
+      "Submit job with invalid tool name: ['InvalidTool']",
+      "Verify request is rejected with validation error"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "API key CRUD - Create new API key",
+    "steps": [
+      "Send POST /api-keys with name and rate limit config",
+      "Verify response is 201 Created",
+      "Verify response contains generated key (shown only once)",
+      "Verify response contains key ID for management",
+      "Verify key hash is stored (not plaintext)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "API key CRUD - List all API keys",
+    "steps": [
+      "Create multiple API keys",
+      "Send GET /api-keys",
+      "Verify response is 200 OK with array of keys",
+      "Verify key secrets are NOT included (only IDs, names)",
+      "Verify pagination works correctly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "API key CRUD - Get API key details",
+    "steps": [
+      "Create an API key and capture its ID",
+      "Send GET /api-keys/:id",
+      "Verify response includes name, createdAt, rate limits",
+      "Verify secret is NOT included",
+      "Verify usage stats are included"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "API key CRUD - Update API key",
+    "steps": [
+      "Create an API key",
+      "Send PATCH /api-keys/:id with new rate limit",
+      "Verify response is 200 OK",
+      "Verify rate limit is updated",
+      "Verify other fields unchanged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "API key CRUD - Revoke API key",
+    "steps": [
+      "Create an API key",
+      "Send DELETE /api-keys/:id",
+      "Verify response is 200 OK with revoked status",
+      "Verify key can no longer be used for authentication",
+      "Verify key still appears in list as revoked"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job submission - Create job with minimal parameters",
+    "steps": [
+      "Send POST /jobs with only required field 'prompt'",
+      "Verify response is 201 Created",
+      "Verify response body contains generated job ID",
+      "Verify response includes status 'pending'",
+      "Verify default values are applied (model: sonnet)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job submission - Create job with full configuration",
+    "steps": [
+      "Send POST /jobs with prompt, model, systemPrompt, allowedTools",
+      "Verify response is 201 Created",
+      "Verify model is set correctly in job configuration",
+      "Verify systemPrompt is stored correctly",
+      "Retrieve job via GET and verify all config persisted"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job submission - Schema validation rejects invalid requests",
+    "steps": [
+      "Send POST /jobs with empty body",
+      "Verify response is 400 Bad Request",
+      "Send POST /jobs with prompt as number instead of string",
+      "Verify response indicates type mismatch",
+      "Send POST /jobs with invalid model name"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job status - Retrieve job by ID",
+    "steps": [
+      "Create a new job and capture the returned job ID",
+      "Send GET /jobs/:id",
+      "Verify response is 200 OK",
+      "Verify response includes id, status, prompt, createdAt",
+      "Verify timestamps are in ISO 8601 format"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job status - Non-existent job returns 404",
+    "steps": [
+      "Generate a random UUID that doesn't exist",
+      "Send GET /jobs/:non-existent-uuid",
+      "Verify response is 404 Not Found",
+      "Verify response body contains error code 'JOB_NOT_FOUND'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job status - Track job through lifecycle",
+    "steps": [
+      "Submit a job with a simple prompt",
+      "Poll GET /jobs/:id and verify initial status is 'pending'",
+      "Continue polling until status changes to 'running'",
+      "Verify startedAt timestamp is set when running",
+      "Continue polling until status changes to 'completed'",
+      "Verify completedAt timestamp is set"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job results - Retrieve completed job results",
+    "steps": [
+      "Submit job and wait for completion",
+      "Send GET /jobs/:id/result",
+      "Verify response is 200 OK",
+      "Verify response contains 'output' field",
+      "Verify response contains 'exitCode' field"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job results - Pending job result returns 409",
+    "steps": [
+      "Submit a job that will take time to process",
+      "Immediately request GET /jobs/:id/result",
+      "Verify response is 409 Conflict",
+      "Verify response body contains error 'JOB_NOT_COMPLETED'",
+      "Verify response includes current job status"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job cancellation - Cancel pending job",
+    "steps": [
+      "Submit a job that will be queued",
+      "Verify job status is 'pending'",
+      "Send DELETE /jobs/:id",
+      "Verify response is 200 OK with status 'cancelled'",
+      "Verify GET /jobs/:id shows status 'cancelled'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job cancellation - Cancel running job",
+    "steps": [
+      "Submit a job with a long-running prompt",
+      "Wait for status to transition to 'running'",
+      "Send DELETE /jobs/:id",
+      "Verify response is 200 OK with status 'cancelled'",
+      "Verify associated Docker container is stopped"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job cancellation - Cannot cancel completed job",
+    "steps": [
+      "Submit a job and wait for completion",
+      "Verify job status is 'completed'",
+      "Send DELETE /jobs/:id",
+      "Verify response is 409 Conflict",
+      "Verify job status remains 'completed'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job listing - List all jobs for API key",
+    "steps": [
+      "Create multiple jobs with the same API key",
+      "Send GET /jobs",
+      "Verify response is 200 OK with array of jobs",
+      "Verify jobs are sorted by createdAt descending",
+      "Verify pagination metadata is included"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job listing - Pagination support",
+    "steps": [
+      "Create 25 jobs with the same API key",
+      "Send GET /jobs?page=1&pageSize=10",
+      "Verify response contains exactly 10 jobs",
+      "Verify response includes total count of 25",
+      "Send GET /jobs?page=2&pageSize=10 and verify different jobs"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Job listing - Filter by status",
+    "steps": [
+      "Create jobs in various statuses",
+      "Send GET /jobs?status=completed",
+      "Verify only completed jobs are returned",
+      "Send GET /jobs?status=pending",
+      "Verify only pending jobs are returned"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docker container - Created with correct configuration",
+    "steps": [
+      "Submit a job with model 'opus' and system prompt",
+      "Capture Docker container creation",
+      "Verify container has --model opus flag",
+      "Verify container has --system-prompt flag",
+      "Verify container has --print and --output-format json flags"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docker container - Tool restrictions passed to Claude",
+    "steps": [
+      "Submit job with allowedTools: ['Read', 'Bash']",
+      "Capture Docker container command arguments",
+      "Verify --allowedTools flag includes correct tools",
+      "Submit job with disallowedTools: ['Edit', 'Write']",
+      "Verify --disallowedTools flag includes correct tools"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docker container - Session isolation",
+    "steps": [
+      "Submit job A and job B simultaneously",
+      "Verify each job runs in separate Docker container",
+      "Verify container file systems are isolated",
+      "Verify containers are removed after job completion"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docker image - Build Claude Code container",
+    "steps": [
+      "Run docker build with provided Dockerfile",
+      "Verify image builds successfully",
+      "Verify claude-code is installed in image",
+      "Run container with --version flag",
+      "Verify Claude Code version is output"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docker image - Container runs in non-interactive mode",
+    "steps": [
+      "Run container with -p flag and simple prompt",
+      "Verify container exits after producing output",
+      "Verify output is in JSON format",
+      "Verify no TTY is required"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Model selection - Validate and apply model configuration",
+    "steps": [
+      "Submit job with model: 'sonnet'",
+      "Verify --model sonnet is passed to container",
+      "Submit job with model: 'opus'",
+      "Verify --model opus is passed to container",
+      "Submit job with invalid model and verify error"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "System prompt - Append vs replace behavior",
+    "steps": [
+      "Submit job with systemPrompt: 'You are a code reviewer'",
+      "Verify --system-prompt flag is used",
+      "Submit job with appendSystemPrompt: 'Focus on security'",
+      "Verify --append-system-prompt flag is used"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Output format - JSON structured output",
+    "steps": [
+      "Submit job requesting JSON output",
+      "Verify --output-format json is passed to Claude",
+      "Wait for job completion",
+      "Verify result is valid JSON"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Concurrency control - Respect max concurrent limit",
+    "steps": [
+      "Configure max concurrency to 3 instances",
+      "Submit 5 jobs simultaneously",
+      "Verify exactly 3 jobs transition to 'running'",
+      "Verify remaining 2 jobs stay in 'pending'",
+      "Wait for one running job to complete",
+      "Verify one pending job transitions to 'running'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Concurrency control - Semaphore-based resource acquisition",
+    "steps": [
+      "Configure semaphore with 5 permits",
+      "Submit 5 jobs and verify all acquire permits",
+      "Verify semaphore available permits is 0",
+      "Submit 6th job and verify it is queued",
+      "Cancel one running job to release permit",
+      "Verify 6th job acquires released permit"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Queue management - FIFO ordering preserved",
+    "steps": [
+      "Fill all concurrent slots (max capacity)",
+      "Submit jobs A, B, C in sequence while at capacity",
+      "Verify all three are queued in pending status",
+      "Complete one running job to free a slot",
+      "Verify job A (first queued) starts running"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Queue management - Backpressure when queue is full",
+    "steps": [
+      "Configure max queue size of 10 pending jobs",
+      "Fill all concurrent slots and queue to capacity",
+      "Attempt to submit another job",
+      "Verify response is 503 Service Unavailable",
+      "Verify response body contains error 'QUEUE_FULL'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Load testing - Handle burst of concurrent requests",
+    "steps": [
+      "Send 50 job submissions simultaneously",
+      "Verify service remains responsive",
+      "Verify all requests receive valid responses",
+      "Verify correct number of jobs are queued vs running",
+      "Verify no request is silently dropped"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Memory management - No memory leaks under load",
+    "steps": [
+      "Record baseline memory usage",
+      "Submit and complete 100 jobs sequentially",
+      "Record memory usage after completion",
+      "Verify memory usage is within acceptable bounds",
+      "Verify no orphaned references to completed jobs"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Container failure - Handle container crash gracefully",
+    "steps": [
+      "Submit a job and force kill its container",
+      "Verify job status transitions to 'failed'",
+      "Verify failure reason is recorded",
+      "Verify semaphore permit is released",
+      "Verify next queued job proceeds normally"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Container failure - Handle Docker daemon unavailable",
+    "steps": [
+      "Stop Docker daemon while service is running",
+      "Submit a new job",
+      "Verify response is 503 Service Unavailable",
+      "Restart Docker daemon",
+      "Verify next job submission succeeds"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Timeout handling - Job execution timeout",
+    "steps": [
+      "Configure job timeout of 60 seconds",
+      "Submit job that would exceed timeout",
+      "Wait for timeout period to elapse",
+      "Verify job status transitions to 'failed'",
+      "Verify failure reason is 'EXECUTION_TIMEOUT'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Graceful shutdown - Complete running jobs before shutdown",
+    "steps": [
+      "Submit multiple jobs, some running and some pending",
+      "Send SIGTERM to the service",
+      "Verify service stops accepting new requests",
+      "Verify pending jobs are cancelled",
+      "Verify running jobs are given grace period to complete"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Error handling - Propagate Claude Code errors",
+    "steps": [
+      "Submit job with invalid Claude configuration",
+      "Wait for job to fail",
+      "Verify job status is 'failed'",
+      "Verify error details include Claude's error message",
+      "Verify exit code is non-zero"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Error handling - Handle malformed Claude output",
+    "steps": [
+      "Submit job expecting JSON output",
+      "Simulate Claude returning malformed JSON",
+      "Verify job completes (Claude didn't fail)",
+      "Verify result includes raw output despite parsing failure"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Health check - Liveness probe",
+    "steps": [
+      "Send GET /health/live",
+      "Verify response is 200 OK when service is healthy",
+      "Verify response body indicates service is alive"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Health check - Readiness probe",
+    "steps": [
+      "Send GET /health/ready during service startup",
+      "Verify response is 503 while initializing",
+      "Wait for service to fully initialize",
+      "Verify /health/ready returns 200 OK",
+      "Verify response includes Docker connectivity status"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Metrics - Prometheus metrics endpoint",
+    "steps": [
+      "Send GET /metrics",
+      "Verify response is in Prometheus text format",
+      "Verify ccphone_jobs_total counter exists",
+      "Verify ccphone_queue_depth gauge exists",
+      "Verify ccphone_concurrent_jobs gauge exists"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Logging - Structured JSON logging",
+    "steps": [
+      "Submit a job and capture service logs",
+      "Verify logs are in JSON format",
+      "Verify each log includes timestamp, level, message",
+      "Verify job-related logs include jobId field",
+      "Verify sensitive data (API keys) is redacted"
+    ],
+    "passes": false
+  }
+]
