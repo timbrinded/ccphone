@@ -52,7 +52,7 @@ import {
 } from "./middleware";
 
 // HTTP Server
-import { ServerLive, makeServer, appRouter } from "./server";
+import { ServerLive, makeServerLayer, appRouter } from "./server";
 
 /**
  * Layer 1: Configuration
@@ -195,13 +195,13 @@ const mainProgram = Effect.gen(function* () {
   console.log(`[Server] CORS origins: ${config.corsOrigins}`);
   console.log("[Server] Press Ctrl+C to stop\n");
 
-  // Fork the server to run concurrently with signal handling
+  // Fork the server layer to run concurrently with signal handling
+  // Layer.launch is called here at the "end of the world" (entry point)
   const serverFiber = yield* Effect.fork(
-    makeServer({
+    Layer.launch(makeServerLayer({
       port: config.port,
       corsOrigins: config.corsOrigins,
-      dbPath: config.dbPath,
-    })
+    }))
   );
 
   // Register signal handlers and wait for shutdown

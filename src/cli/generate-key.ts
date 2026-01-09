@@ -160,7 +160,8 @@ if (import.meta.main) {
         console.error(`[CLI] Key ID: ${apiKeyId}`);
         console.error("[CLI] Store this key securely - it will only be shown once:");
         console.error("");
-        // Output the key to stdout (for programmatic capture)
+        console.error(apiKey);
+        // Also to stdout for programmatic capture
         console.log(apiKey);
       })
     )

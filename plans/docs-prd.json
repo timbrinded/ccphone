@@ -1,0 +1,389 @@
+[
+  {
+    "category": "functional",
+    "description": "Initialize Astro project with Starlight in /docs directory",
+    "steps": [
+      "Run 'bun create astro@latest docs -- --template starlight' in project root",
+      "Verify /docs directory contains astro.config.mjs, package.json, and src/content/docs/",
+      "Run 'cd docs && bun install' completes without errors",
+      "Run 'cd docs && bun run dev' starts server on localhost:4321"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Install and configure Starlight Flexoki theme",
+    "steps": [
+      "Run 'cd docs && bun add starlight-theme-flexoki' completes successfully",
+      "Edit astro.config.mjs to import and add starlightThemeFlexoki() to plugins array",
+      "Run 'cd docs && bun run dev' shows Flexoki color scheme (warm tan/orange accents)",
+      "Toggle dark/light mode in browser, verify both themes apply correctly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Configure Starlight site metadata and navigation structure",
+    "steps": [
+      "Set title to 'CCPhone Documentation' in astro.config.mjs",
+      "Configure social links (GitHub repo URL)",
+      "Define sidebar navigation with groups: Getting Started, Guides, API Reference, CLI Reference, Architecture",
+      "Run 'bun run dev', verify sidebar renders with all navigation groups"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Introduction/Overview landing page",
+    "steps": [
+      "Create docs/src/content/docs/index.mdx with project overview",
+      "Include: what CCPhone is, key value propositions (remote access, multi-tenant, production-ready)",
+      "Add hero section with quick links to Getting Started and API Reference",
+      "Verify page renders at localhost:4321/ with correct formatting"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Getting Started - Prerequisites page",
+    "steps": [
+      "Create docs/src/content/docs/getting-started/prerequisites.mdx",
+      "Document required dependencies: Docker, Bun, ANTHROPIC_API_KEY",
+      "Include version requirements (Bun 1.x, Docker 20+)",
+      "Add links to official installation guides for each dependency",
+      "Verify page renders and links work"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Getting Started - Installation page",
+    "steps": [
+      "Create docs/src/content/docs/getting-started/installation.mdx",
+      "Document git clone and bun install steps",
+      "Document docker-compose setup with environment variables",
+      "Include code blocks with copy buttons for all commands",
+      "Verify all code blocks render with syntax highlighting"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Getting Started - Quick Start page",
+    "steps": [
+      "Create docs/src/content/docs/getting-started/quick-start.mdx",
+      "Document: start server, generate API key, submit first job, poll for result",
+      "Include complete curl examples with expected responses",
+      "Add troubleshooting tips for common first-run issues",
+      "Verify code examples match actual API behavior"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create API Reference - Authentication page",
+    "steps": [
+      "Create docs/src/content/docs/api-reference/authentication.mdx",
+      "Document Bearer token format and header usage",
+      "Explain API key hashing (Argon2id) and security model",
+      "Include example authenticated request",
+      "Document 401/403 error responses"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create API Reference - Jobs endpoints page",
+    "steps": [
+      "Create docs/src/content/docs/api-reference/jobs.mdx",
+      "Document POST /api/v1/jobs with request/response schema",
+      "Document GET /api/v1/jobs with pagination and filtering params",
+      "Document GET /api/v1/jobs/:id for status polling",
+      "Document GET /api/v1/jobs/:id/result for completed job results",
+      "Document DELETE /api/v1/jobs/:id for cancellation",
+      "Include all possible status codes and error responses"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create API Reference - Health and Metrics endpoints page",
+    "steps": [
+      "Create docs/src/content/docs/api-reference/health-metrics.mdx",
+      "Document GET /health response format and component checks",
+      "Document GET /metrics Prometheus format and available metrics",
+      "Include example responses for healthy/unhealthy states",
+      "Verify documented responses match actual endpoint output"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create CLI Reference - generate-key page",
+    "steps": [
+      "Create docs/src/content/docs/cli-reference/generate-key.mdx",
+      "Document command syntax: bun src/cli/generate-key.ts --user-id <id> --rate-limit <rpm>",
+      "Explain user-id purpose for multi-tenant isolation",
+      "Document rate-limit parameter and default value",
+      "Include example output showing API key format"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Configuration page",
+    "steps": [
+      "Create docs/src/content/docs/guides/configuration.mdx",
+      "Document all environment variables with defaults and descriptions",
+      "Group by category: Required, Server, Security, Limits, Cleanup",
+      "Include example .env file with recommended production values",
+      "Add table format for quick reference"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Job Lifecycle page",
+    "steps": [
+      "Create docs/src/content/docs/guides/job-lifecycle.mdx",
+      "Document state machine: QUEUED → RUNNING → COMPLETED/FAILED/TIMED_OUT/CANCELLED",
+      "Explain what triggers each transition",
+      "Include Mermaid diagram of state machine",
+      "Document result retention and auto-cleanup behavior"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Rate Limiting page",
+    "steps": [
+      "Create docs/src/content/docs/guides/rate-limiting.mdx",
+      "Explain token bucket algorithm in user-friendly terms",
+      "Document per-API-key isolation",
+      "Show 429 response format with Retry-After header",
+      "Include best practices for client-side handling"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Webhooks page",
+    "steps": [
+      "Create docs/src/content/docs/guides/webhooks.mdx",
+      "Document callback_url parameter in job submission",
+      "Show webhook payload format",
+      "Explain fire-and-forget behavior (no retries)",
+      "Include security recommendations (HTTPS, signature verification note)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Docker Security page",
+    "steps": [
+      "Create docs/src/content/docs/guides/docker-security.mdx",
+      "Document all security constraints: no network, read-only FS, memory/CPU limits",
+      "Explain container labeling for management",
+      "Document auto-removal and orphan recovery",
+      "Include security rationale for each constraint"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Architecture - Overview page",
+    "steps": [
+      "Create docs/src/content/docs/architecture/overview.mdx",
+      "Include ASCII or Mermaid architecture diagram from README",
+      "Explain request flow from client through all layers",
+      "Document Effect.ts layer composition pattern",
+      "Link to individual component pages"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Architecture - Database Schema page",
+    "steps": [
+      "Create docs/src/content/docs/architecture/database.mdx",
+      "Document api_keys table schema with column descriptions",
+      "Document jobs table schema with column descriptions",
+      "Explain indexing strategy",
+      "Include Drizzle ORM code example for reference"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Architecture - Services page",
+    "steps": [
+      "Create docs/src/content/docs/architecture/services.mdx",
+      "Document each service: JobProcessor, DockerService, RateLimiter, etc.",
+      "Explain service responsibilities and dependencies",
+      "Include code snippets showing Effect Layer definitions",
+      "Document startup and shutdown sequences"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Deployment page",
+    "steps": [
+      "Create docs/src/content/docs/guides/deployment.mdx",
+      "Document production docker-compose configuration",
+      "Include reverse proxy setup recommendations (nginx/caddy)",
+      "Document TLS/HTTPS requirements for webhooks",
+      "Add health check configuration for orchestrators"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create Guides - Development page",
+    "steps": [
+      "Create docs/src/content/docs/guides/development.mdx",
+      "Document local development setup with docker-compose",
+      "Include bun test and bun run typecheck commands",
+      "Explain hot reload with bun --hot",
+      "Document Effect.ts debugging tips"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add code examples with syntax highlighting",
+    "steps": [
+      "Verify all TypeScript code blocks use ts or typescript language",
+      "Verify all bash commands use bash or shell language",
+      "Verify all JSON examples use json language",
+      "Verify all SQL examples use sql language",
+      "Run 'bun run build', verify no syntax highlighting errors"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add Starlight components for enhanced UX",
+    "steps": [
+      "Use <Tabs> component for multi-platform installation instructions",
+      "Use <Card> components for feature highlights on landing page",
+      "Use <Steps> component for sequential tutorials",
+      "Use <Aside> components for warnings and tips",
+      "Verify all components render correctly in dev server"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Configure search functionality",
+    "steps": [
+      "Verify Pagefind search is enabled (default in Starlight)",
+      "Run 'bun run build' to generate search index",
+      "Test search for 'API key', verify relevant pages appear",
+      "Test search for 'Docker', verify security page appears",
+      "Verify search works in both light and dark mode"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add npm/bun scripts to root package.json for docs",
+    "steps": [
+      "Add 'docs:dev': 'cd docs && bun run dev' script",
+      "Add 'docs:build': 'cd docs && bun run build' script",
+      "Add 'docs:preview': 'cd docs && bun run preview' script",
+      "Run 'bun run docs:dev' from project root, verify server starts"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Validate all internal documentation links",
+    "steps": [
+      "Run 'bun run build' and check for broken link warnings",
+      "Click through all sidebar navigation links in browser",
+      "Verify all cross-page references (e.g., 'see Configuration') work",
+      "Fix any 404 errors found during navigation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Validate all external links",
+    "steps": [
+      "Check Effect.ts documentation links resolve",
+      "Check Bun documentation links resolve",
+      "Check Docker documentation links resolve",
+      "Check GitHub repository link resolves"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Verify code examples are accurate",
+    "steps": [
+      "Compare API endpoint documentation with actual routes in src/routes/jobs.ts",
+      "Verify environment variable names match src/config.ts",
+      "Verify CLI command syntax matches src/cli/generate-key.ts",
+      "Verify database schema documentation matches src/db/schema.ts"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Add error handling documentation",
+    "steps": [
+      "Document all HTTP status codes (200, 202, 400, 401, 403, 404, 429, 500, 503)",
+      "Include example error response bodies for each status",
+      "Document queue backpressure 503 response",
+      "Document graceful shutdown 503 response"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Create Troubleshooting page",
+    "steps": [
+      "Create docs/src/content/docs/guides/troubleshooting.mdx",
+      "Document common issues: Docker socket permission errors",
+      "Document: job stuck in RUNNING (container issues)",
+      "Document: rate limit exceeded handling",
+      "Document: health check failures and diagnostics"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Document monitoring and alerting",
+    "steps": [
+      "Create docs/src/content/docs/guides/monitoring.mdx",
+      "Document Prometheus metrics endpoint integration",
+      "List key metrics to monitor (queue_depth, job_duration, error_rate)",
+      "Include example Prometheus scrape config",
+      "Suggest alert thresholds for production"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Optimize documentation build",
+    "steps": [
+      "Run 'bun run build' and note build time",
+      "Verify output size is reasonable (<50MB for static site)",
+      "Test page load time in browser dev tools (<2s first contentful paint)",
+      "Verify images are optimized (if any added)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Update root README to link to documentation",
+    "steps": [
+      "Add 'Documentation' section to README.md",
+      "Include link to hosted docs (or local dev instructions)",
+      "Add badge/shield for documentation if hosting publicly",
+      "Verify README renders correctly on GitHub"
+    ],
+    "passes": false
+  }
+]

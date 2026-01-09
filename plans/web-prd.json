@@ -1,0 +1,480 @@
+[
+  {
+    "category": "security",
+    "description": "Create password authentication barrier with client-side hash validation",
+    "steps": [
+      "Navigate to app root without stored session, verify login form is displayed",
+      "Enter incorrect password, verify error message 'Invalid password' appears",
+      "Enter correct password, verify SHA-256 hash matches PASSWORD_HASH env var",
+      "Verify session stores authenticated state and redirects to dashboard",
+      "Refresh page while authenticated, verify user stays logged in",
+      "Verify API key is NOT exposed in client bundle or network requests"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement environment variable configuration for server address and auth hash",
+    "steps": [
+      "Verify CCPHONE_API_URL env var is read by server and not exposed to client",
+      "Verify PASSWORD_HASH env var is read by server for password validation",
+      "Start app without env vars, verify clear error message on startup",
+      "Verify env vars are validated at build/start time not runtime"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Configure API key storage and secure transmission to CCPhone server",
+    "steps": [
+      "Verify API key is stored securely in server-side session after login",
+      "Verify all API requests use Authorization Bearer header",
+      "Verify API key is never logged or exposed in error messages",
+      "Verify logout clears API key from session storage"
+    ],
+    "passes": false
+  },
+  {
+    "category": "security",
+    "description": "Implement route guards for authenticated routes",
+    "steps": [
+      "Access /dashboard without auth, verify redirect to /login",
+      "Access /jobs/:id without auth, verify redirect to /login",
+      "Access /jobs/new without auth, verify redirect to /login",
+      "Verify auth state is checked on each route transition"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Initialize TanStack Start SolidJS project with required dependencies",
+    "steps": [
+      "Run create command for TanStack Start with SolidJS template",
+      "Verify package.json contains @tanstack/solid-start, @tanstack/solid-query",
+      "Run bun install and verify no dependency errors",
+      "Run bun dev, verify app starts on http://localhost:3000"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Configure TanStack Router with file-based routing structure",
+    "steps": [
+      "Create routes directory structure: routes/__root.tsx, routes/index.tsx",
+      "Verify root layout renders navigation and outlet",
+      "Navigate to / and verify index route renders",
+      "Verify 404 page renders for non-existent routes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create login page with password form and validation",
+    "steps": [
+      "Navigate to /login, verify password input field exists",
+      "Verify password field has type='password' for masking",
+      "Submit empty form, verify validation error 'Password required'",
+      "Verify submit button shows loading state during auth check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build dashboard page with jobs list overview",
+    "steps": [
+      "Navigate to /dashboard after login, verify jobs list renders",
+      "Verify each job shows: id (truncated), status badge, created timestamp",
+      "Verify jobs are sorted by created_at descending (newest first)",
+      "Verify empty state shows 'No jobs yet' message"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement job submission form with prompt input",
+    "steps": [
+      "Navigate to /jobs/new, verify form with prompt textarea exists",
+      "Verify textarea has placeholder explaining prompt usage",
+      "Submit form with empty prompt, verify validation error",
+      "Submit valid prompt, verify POST /api/v1/jobs is called",
+      "Verify successful submission redirects to job detail page"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add optional timeout and callback URL fields to job form",
+    "steps": [
+      "Verify timeout_seconds input has min=10, max=600 constraints",
+      "Verify callback_url input validates HTTPS URL format",
+      "Submit job with all fields, verify request body contains all values",
+      "Verify default timeout is used when field is empty"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build job detail page showing status and metadata",
+    "steps": [
+      "Navigate to /jobs/:id, verify job details load",
+      "Verify page displays: id, status, created_at, started_at, completed_at",
+      "Verify timestamps are formatted in human-readable local time",
+      "Verify error field is displayed when job has failed"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Display job result when job is completed",
+    "steps": [
+      "View completed job, verify result section is visible",
+      "Verify GET /api/v1/jobs/:id/result is called for completed jobs",
+      "Verify result text is displayed in scrollable container",
+      "Verify pending/running jobs show 'Result not available yet' message"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement job cancellation functionality",
+    "steps": [
+      "View QUEUED job, verify 'Cancel' button is visible",
+      "View RUNNING job, verify 'Cancel' button is visible",
+      "Click cancel, verify confirmation dialog appears",
+      "Confirm cancel, verify DELETE /api/v1/jobs/:id is called",
+      "Verify job status updates to CANCELLED after cancellation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Hide cancel button for terminal job states",
+    "steps": [
+      "View COMPLETED job, verify cancel button is hidden",
+      "View FAILED job, verify cancel button is hidden",
+      "View CANCELLED job, verify cancel button is hidden",
+      "View TIMED_OUT job, verify cancel button is hidden"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement pagination for jobs list",
+    "steps": [
+      "Verify initial request uses default limit=20",
+      "When >20 jobs exist, verify 'Load more' button appears",
+      "Click 'Load more', verify next page fetched with cursor param",
+      "Verify jobs are appended to list without duplicates"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add status filter to jobs list",
+    "steps": [
+      "Verify filter dropdown with all status options exists",
+      "Select RUNNING filter, verify query param status=RUNNING is sent",
+      "Verify list updates to show only jobs with selected status",
+      "Clear filter, verify all jobs are shown again"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement TanStack Query for data fetching",
+    "steps": [
+      "Verify QueryClientProvider wraps app root",
+      "Verify useQuery hooks are used for GET requests",
+      "Verify useMutation hooks are used for POST/DELETE requests",
+      "Verify query keys follow pattern ['jobs'], ['jobs', id], etc."
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create API service layer for CCPhone communication",
+    "steps": [
+      "Create api/client.ts with fetch wrapper",
+      "Verify all requests include Authorization Bearer header",
+      "Verify base URL comes from server-side env var",
+      "Verify response errors are parsed and thrown consistently"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement logout functionality",
+    "steps": [
+      "Verify logout button exists in navigation/header",
+      "Click logout, verify session is cleared",
+      "Verify redirect to /login after logout",
+      "Verify API key is removed from storage"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Implement automatic polling for job status updates",
+    "steps": [
+      "On dashboard with QUEUED/RUNNING jobs, verify polling starts",
+      "Verify poll interval is 3 seconds",
+      "Verify polling stops when all visible jobs are in terminal state",
+      "Navigate away from dashboard, verify polling stops"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Implement polling on job detail page",
+    "steps": [
+      "View QUEUED job detail, verify status polls every 2 seconds",
+      "View RUNNING job detail, verify status polls every 2 seconds",
+      "When job completes, verify polling stops automatically",
+      "Verify result is fetched when status changes to COMPLETED"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Configure TanStack Query caching and stale time",
+    "steps": [
+      "Verify jobs list query has staleTime of 30 seconds",
+      "Verify job detail query has staleTime of 5 seconds",
+      "Navigate back to cached page, verify cached data shows immediately",
+      "Verify background refetch happens after stale time"
+    ],
+    "passes": false
+  },
+  {
+    "category": "performance",
+    "description": "Implement optimistic updates for job mutations",
+    "steps": [
+      "Cancel a job, verify UI updates optimistically before API response",
+      "If cancel API fails, verify UI reverts to previous state",
+      "Submit new job, verify it appears in list before response"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Handle API errors gracefully with error boundaries",
+    "steps": [
+      "Simulate API 500 error, verify error message displays",
+      "Verify error message includes retry button",
+      "Click retry, verify request is retried",
+      "Verify app does not crash on API errors"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Handle authentication errors (401) appropriately",
+    "steps": [
+      "Receive 401 from API, verify redirect to login page",
+      "Verify session is cleared on 401 response",
+      "Verify user-friendly message 'Session expired, please log in again'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Handle rate limiting (429) with retry-after",
+    "steps": [
+      "Receive 429 from API, verify toast notification appears",
+      "Verify notification shows retry-after time",
+      "Verify requests are paused during rate limit window",
+      "Verify requests resume after retry-after period"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Handle network connectivity issues",
+    "steps": [
+      "Disable network, verify offline indicator appears",
+      "Verify cached data remains visible when offline",
+      "Restore network, verify data refreshes automatically",
+      "Verify mutations queued offline are retried when online"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Implement loading states for all async operations",
+    "steps": [
+      "Load jobs list, verify skeleton/spinner shows during fetch",
+      "Load job detail, verify loading indicator shows",
+      "Submit job, verify button shows loading state",
+      "Cancel job, verify button shows loading state"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Implement health status indicator from CCPhone server",
+    "steps": [
+      "Verify health endpoint GET /health is called on app load",
+      "Display server health status in header/footer",
+      "Verify unhealthy status shows warning indicator",
+      "Verify health check polls every 60 seconds"
+    ],
+    "passes": false
+  },
+  {
+    "category": "observability",
+    "description": "Add toast notifications for user actions",
+    "steps": [
+      "Submit job successfully, verify success toast appears",
+      "Cancel job successfully, verify success toast appears",
+      "API error occurs, verify error toast appears",
+      "Verify toasts auto-dismiss after 5 seconds"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create aesthetically pleasing dark/light theme with modern design",
+    "steps": [
+      "Verify app has cohesive color palette (primary, secondary, accent)",
+      "Verify status badges use semantic colors (green=success, red=error, yellow=warning)",
+      "Verify responsive design works on mobile (320px), tablet (768px), desktop (1200px)",
+      "Verify smooth transitions and animations for state changes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Design login page with branded visual identity",
+    "steps": [
+      "Verify login page has centered form with logo/title",
+      "Verify subtle background gradient or pattern",
+      "Verify form has clear focus states and validation styling",
+      "Verify password field has show/hide toggle"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Design dashboard with card-based job display",
+    "steps": [
+      "Verify jobs display as cards with shadow and hover effect",
+      "Verify status badge is prominent with icon",
+      "Verify card shows truncated job ID and relative timestamp",
+      "Verify clicking card navigates to job detail"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Design job detail page with clear information hierarchy",
+    "steps": [
+      "Verify prominent status indicator at top",
+      "Verify metadata in organized sections (timing, config, output)",
+      "Verify result text has syntax highlighting if JSON",
+      "Verify copy button for job ID and result"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement navigation with active state indication",
+    "steps": [
+      "Verify navigation shows current route as active",
+      "Verify navigation includes: Dashboard, New Job, Logout links",
+      "Verify mobile navigation collapses to hamburger menu",
+      "Verify smooth transitions between navigation states"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Use SolidJS signals for reactive state management",
+    "steps": [
+      "Verify auth state uses createSignal or solid-js/store",
+      "Verify form inputs use two-way binding with signals",
+      "Verify filter state persists across route changes",
+      "Verify no unnecessary re-renders via solid-js devtools"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement keyboard navigation and accessibility",
+    "steps": [
+      "Verify tab order follows logical flow",
+      "Verify all interactive elements have focus indicators",
+      "Verify Enter key submits forms",
+      "Verify Escape key closes modals/dialogs"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Add ARIA labels and roles for screen reader support",
+    "steps": [
+      "Verify job cards have role='article' and aria-labelledby",
+      "Verify status badges have aria-label describing state",
+      "Verify form inputs have associated labels",
+      "Verify loading states announced to screen readers"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create server functions for secure API communication",
+    "steps": [
+      "Create server functions in routes for each API endpoint",
+      "Verify API key is passed from server session to API calls",
+      "Verify client cannot directly call CCPhone API",
+      "Verify server functions validate input before API call"
+    ],
+    "passes": false
+  },
+  {
+    "category": "reliability",
+    "description": "Implement session persistence across browser refresh",
+    "steps": [
+      "Login and refresh page, verify user stays logged in",
+      "Verify session stored in httpOnly cookie or server session",
+      "Verify session expires after 24 hours of inactivity",
+      "Verify clear instructions shown when session expires"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build confirmation dialog component for destructive actions",
+    "steps": [
+      "Click cancel job, verify modal dialog appears",
+      "Verify dialog has clear title and description",
+      "Verify Cancel and Confirm buttons are clearly styled",
+      "Verify clicking outside modal closes it",
+      "Verify Escape key closes modal"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Create reusable status badge component",
+    "steps": [
+      "Verify QUEUED badge is blue/info color",
+      "Verify RUNNING badge is yellow/warning color with pulse animation",
+      "Verify COMPLETED badge is green/success color",
+      "Verify FAILED badge is red/error color",
+      "Verify CANCELLED badge is gray/neutral color",
+      "Verify TIMED_OUT badge is orange/warning color"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Format timestamps using relative and absolute display",
+    "steps": [
+      "Verify recent timestamps show '2 minutes ago' format",
+      "Verify older timestamps show 'Jan 9, 2026 3:45 PM' format",
+      "Hover over relative time, verify tooltip shows absolute time",
+      "Verify timestamps update live on dashboard"
+    ],
+    "passes": false
+  }
+]

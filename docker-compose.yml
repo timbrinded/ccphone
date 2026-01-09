@@ -28,7 +28,8 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
       - MAX_QUEUE_DEPTH=${MAX_QUEUE_DEPTH:-1000}
       - MAX_RESULT_SIZE=${MAX_RESULT_SIZE:-10485760}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN}
+      - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL}
     volumes:
       # Persist SQLite database across restarts
       - ccphone-data:/data

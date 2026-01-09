@@ -213,13 +213,14 @@ const ServicesLayer = Layer.mergeAll(
 );
 
 /**
- * Create the server application
- * Returns an Effect that runs the HTTP server
+ * Create the HTTP layer for the server
+ * Returns a Layer that can be composed with services and launched at the entry point
+ *
+ * Following Effect-TS idiom: Layer.launch should only be called once at the "end of the world"
  */
-const makeServer = (config: {
+const makeHttpLayer = (config: {
   port: number;
   corsOrigins: string;
-  dbPath: string;
 }) => {
   const corsMiddleware = createCorsMiddleware(config.corsOrigins);
 
@@ -233,40 +234,49 @@ const makeServer = (config: {
   // Create the HTTP application with logging
   const app = pipe(routerWithMiddleware, HttpMiddleware.logger);
 
-  console.log(`Starting CCPhone server on port ${config.port}...`);
-  console.log(`CORS origins: ${config.corsOrigins}`);
-  console.log(`Database path: ${config.dbPath}`);
-
-  // Return the serving effect
+  // Return Layer (not Effect) - let caller compose and launch
   return pipe(
     app,
     HttpServer.serve(HttpMiddleware.logger),
-    Layer.provide(BunHttpServer.layer({ port: config.port })),
-    Layer.launch
+    Layer.provide(BunHttpServer.layer({ port: config.port }))
   );
 };
 
 /**
- * Main server effect - starts the HTTP server
+ * Create the full server layer with all services provided
+ * This is the primary export for use by main.ts
+ */
+const makeServerLayer = (config: {
+  port: number;
+  corsOrigins: string;
+}) =>
+  makeHttpLayer(config).pipe(Layer.provide(ServicesLayer));
+
+/**
+ * Main server effect - starts the HTTP server (for standalone server.ts execution)
  */
 const serverProgram = Effect.gen(function* () {
   const config = yield* AppConfig;
-  yield* makeServer({
+
+  console.log(`Starting CCPhone server on port ${config.port}...`);
+  console.log(`CORS origins: ${config.corsOrigins}`);
+  console.log(`Database path: ${config.dbPath}`);
+
+  yield* Layer.launch(makeServerLayer({
     port: config.port,
     corsOrigins: config.corsOrigins,
-    dbPath: config.dbPath,
-  });
+  }));
 });
 
 /**
- * Full application layer with all dependencies
+ * Full application effect with all dependencies (for standalone execution)
  */
-export const ServerLive = serverProgram.pipe(Effect.provide(ServicesLayer));
+export const ServerLive = serverProgram.pipe(Effect.provide(ConfigLayer));
 
 /**
  * Export for programmatic use
  */
-export { ServicesLayer, appRouter, makeServer };
+export { ServicesLayer, appRouter, makeServerLayer, makeHttpLayer };
 
 /**
  * Main entry point - run if this file is executed directly
