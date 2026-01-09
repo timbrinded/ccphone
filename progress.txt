@@ -917,3 +917,85 @@ Cursor-based pagination is more efficient than offset-based because:
 - `InvalidQueryParamError` is exported from `src/routes/jobs.ts` for use in tests
 - The route is registered AFTER `/api/v1/jobs/:id` routes - HttpRouter handles exact vs parameterized matching correctly
 - The handler parses query params from URL, not from request body
+
+---
+
+## 2026-01-09 - DockerService for Secure Container Execution
+
+### Feature: Configure Docker container security defaults in DockerService
+
+**Files created:**
+- `src/services/docker.ts` - DockerService Effect.Service with full Docker Engine API integration
+- `test/services/docker.spec.ts` - Comprehensive test suite (16 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for DockerService
+
+**Implementation details:**
+- Uses Docker Engine API via Unix socket (`/var/run/docker.sock`) instead of CLI
+- Security defaults (as per PRD requirements):
+  - `NetworkDisabled=true` - Containers have no network access
+  - `ReadonlyRootfs=true` - Root filesystem is read-only
+  - `AutoRemove=true` - Containers are automatically removed when stopped
+- Resource limits (as per PRD requirements):
+  - `Memory=512MB` (536,870,912 bytes)
+  - `CpuCount=1` (via NanoCpus=1,000,000,000)
+  - `PidsLimit=100` - Prevents fork bombs
+- Tmpfs mount at `/workspace` for writable workspace in read-only rootfs
+- All containers are labeled with `ccphone.managed=true` for cleanup tracking
+
+**DockerService interface methods:**
+- `createContainer(config)` - Creates container with security defaults
+- `startContainer(containerId)` - Starts a created container
+- `stopContainer(containerId, timeout?)` - Gracefully stops with SIGTERM, then SIGKILL
+- `removeContainer(containerId)` - Force removes container
+- `waitForContainer(containerId)` - Waits for exit, returns exit code
+- `getContainerLogs(containerId)` - Retrieves stdout/stderr
+- `inspectContainer(containerId)` - Gets container state info
+- `listContainers(labelFilter?)` - Lists managed containers
+- `ping()` - Health check for Docker daemon
+
+**Error types:**
+- `DockerConnectionError` - Cannot connect to Docker daemon
+- `DockerContainerError` - Container operation failed
+- `DockerApiError` - Docker API returned error response
+
+**Why Docker Engine API instead of CLI?**
+1. No shell escaping issues with user input
+2. More direct control over container configuration
+3. Better for server applications (no process spawning)
+4. Bun's fetch natively supports Unix sockets
+
+**Tests verify:**
+1. Docker daemon ping returns true
+2. Container creation with security defaults
+3. NetworkDisabled is applied
+4. Memory limit constant is correct (512MB)
+5. CPU count constant is correct (1)
+6. Pids limit constant is correct (100)
+7. ccphone.managed label is set
+8. Container start changes state to running
+9. Container stop works
+10. waitForContainer returns correct exit code
+11. Exit code 0 for successful execution
+12. Stdout capture from running containers
+13. Stderr capture from running containers
+14. listContainers shows managed containers
+15. Label filtering works
+
+**Note on AutoRemove:**
+With `AutoRemove=true`, containers are deleted immediately after exit. Log retrieval must happen while container is running, not after waiting for exit. Tests handle this by using long-running commands and stopping manually.
+
+**Next steps:**
+- Create DELETE /api/v1/jobs/:id endpoint for job cancellation (requires DockerService)
+- Implement container execution with resource limits (performance)
+- Implement container cleanup on crash/restart (reliability)
+- Add Docker daemon health check (reliability)
+
+**Notes for next developer:**
+- DockerService has no dependencies - use `DockerServiceLive` directly
+- Use `yield* DockerService` in Effect generators to access the service
+- Container IDs are full 64-char hex strings from Docker
+- `DOCKER_RESOURCE_LIMITS` constant is exported for reference in tests
+- Log retrieval strips Docker's 8-byte frame headers from output
+- 404 responses on stop/remove are treated as success (container already gone due to AutoRemove)

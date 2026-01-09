@@ -123,7 +123,7 @@
       "Test: Create container, inspect config shows NetworkDisabled=true",
       "Test: Create container, inspect shows memory limit 512MB"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
