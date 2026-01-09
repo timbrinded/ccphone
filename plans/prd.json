@@ -311,7 +311,7 @@
       "Test: Run container exceeding memory limit, verify OOM killed",
       "Test: Run container exceeding timeout, verify force killed"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "performance",

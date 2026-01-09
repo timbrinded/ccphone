@@ -443,4 +443,147 @@ describe("DockerService", () => {
       expect(DOCKER_RESOURCE_LIMITS.pidsLimit).toBe(100);
     });
   });
+
+  describe("runContainer", () => {
+    it("runs container and captures output", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+
+        const result = yield* docker.runContainer({
+          image: "alpine:latest",
+          cmd: ["echo", "hello from runContainer"],
+        });
+
+        return result;
+      });
+
+      const result = await runTest(program);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("hello from runContainer");
+      expect(result.containerId).toBeTypeOf("string");
+    });
+
+    it("captures non-zero exit code", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+
+        const result = yield* docker.runContainer({
+          image: "alpine:latest",
+          cmd: ["sh", "-c", "exit 42"],
+        });
+
+        return result;
+      });
+
+      const result = await runTest(program);
+      expect(result.exitCode).toBe(42);
+    });
+
+    it("captures stderr output", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+
+        const result = yield* docker.runContainer({
+          image: "alpine:latest",
+          cmd: ["sh", "-c", "echo error message >&2"],
+        });
+
+        return result;
+      });
+
+      const result = await runTest(program);
+      expect(result.stderr).toContain("error message");
+    });
+
+    it("returns DockerTimeoutError when container exceeds timeout", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+
+        // Run a sleep command with a very short timeout
+        const result = yield* docker.runContainer({
+          image: "alpine:latest",
+          cmd: ["sleep", "60"], // 60 seconds
+          timeoutSeconds: 2, // 2 second timeout
+        });
+
+        return result;
+      });
+
+      // Should fail with DockerTimeoutError
+      const result = await Effect.runPromise(
+        program.pipe(
+          Effect.provide(DockerServiceLive),
+          Effect.either
+        )
+      );
+
+      expect(result._tag).toBe("Left");
+      if (result._tag === "Left") {
+        expect(result.left._tag).toBe("DockerTimeoutError");
+      }
+    }, 15000); // 15 second test timeout (2s container timeout + cleanup overhead)
+
+    it("force kills container on timeout", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+
+        // Start the timed-out container
+        const timeoutResult = yield* docker
+          .runContainer({
+            image: "alpine:latest",
+            cmd: ["sleep", "60"],
+            timeoutSeconds: 1,
+          })
+          .pipe(
+            Effect.catchTag("DockerTimeoutError", (e) => Effect.succeed({ timedOut: true, containerId: e.containerId })),
+            Effect.catchAll((e) => Effect.succeed({ timedOut: false, error: e }))
+          );
+
+        // Give Docker a moment to clean up
+        yield* Effect.sleep("500 millis");
+
+        // List containers to verify it's been cleaned up
+        const containers = yield* docker.listContainers();
+
+        return { timeoutResult, containers };
+      });
+
+      const { timeoutResult, containers } = await runTest(program);
+
+      // Should have timed out
+      expect((timeoutResult as { timedOut: boolean }).timedOut).toBe(true);
+
+      // Container should be cleaned up (either stopped and removed by our code,
+      // or auto-removed by Docker's AutoRemove setting)
+      const orphanedContainer = containers.find(
+        (c) => c.id === (timeoutResult as { containerId?: string }).containerId
+      );
+      expect(orphanedContainer).toBeUndefined();
+    }, 15000); // 15 second test timeout (1s container timeout + stop timeout + cleanup)
+  });
 });

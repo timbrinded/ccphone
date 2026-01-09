@@ -172,6 +172,24 @@ describe("JobProcessor", () => {
     listContainers: (_labelFilter) => Effect.succeed([]),
 
     ping: () => Effect.succeed(true),
+
+    runContainer: (config) =>
+      Effect.gen(function* () {
+        const id = `mock-container-${++mockContainerCounter}`;
+        createdContainers.set(id, {
+          cmd: config.cmd as string[],
+          started: true,
+          exitCode: mockExitCode,
+        });
+        // Simulate execution time
+        yield* Effect.sleep(Duration.millis(mockExecutionTime));
+        return {
+          containerId: id,
+          exitCode: mockExitCode,
+          stdout: mockStdout,
+          stderr: mockStderr,
+        };
+      }),
   });
 
   // Create mock webhook service for testing

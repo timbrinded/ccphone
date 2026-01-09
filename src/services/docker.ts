@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Duration, Option } from "effect";
 
 /**
  * DockerService provides secure container management for Claude Code execution.
@@ -36,11 +36,21 @@ export class DockerApiError {
   ) {}
 }
 
+export class DockerTimeoutError {
+  readonly _tag = "DockerTimeoutError";
+  constructor(
+    readonly message: string,
+    readonly containerId: string,
+    readonly timeoutSeconds: number
+  ) {}
+}
+
 // Union type for all Docker errors
 export type DockerError =
   | DockerConnectionError
   | DockerContainerError
-  | DockerApiError;
+  | DockerApiError
+  | DockerTimeoutError;
 
 // Container configuration
 export interface ContainerConfig {
@@ -65,6 +75,12 @@ export interface ContainerResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+}
+
+// Configuration for runContainer
+export interface RunContainerConfig extends ContainerConfig {
+  /** Timeout in seconds. If exceeded, container is force killed. */
+  readonly timeoutSeconds?: number;
 }
 
 // Resource limits - matches PRD requirements
@@ -140,6 +156,16 @@ export interface DockerServiceInterface {
    * Ping the Docker daemon to check connectivity.
    */
   readonly ping: () => Effect.Effect<boolean, DockerError>;
+
+  /**
+   * Execute a container from start to finish with timeout handling.
+   * Combines createContainer, startContainer, waitForContainer, and getContainerLogs.
+   * Force kills the container if timeout is exceeded.
+   * Returns the complete execution result including stdout/stderr.
+   */
+  readonly runContainer: (
+    config: RunContainerConfig
+  ) => Effect.Effect<ContainerResult, DockerError>;
 }
 
 // Service tag for dependency injection
@@ -437,5 +463,153 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
     Effect.gen(function* () {
       const response = yield* dockerFetch("/_ping");
       return response.ok;
+    }),
+
+  runContainer: (config: RunContainerConfig): Effect.Effect<ContainerResult, DockerError> =>
+    Effect.gen(function* () {
+      // Default timeout of 5 minutes if not specified
+      const timeoutSeconds = config.timeoutSeconds ?? 300;
+      const timeoutDuration = Duration.seconds(timeoutSeconds);
+
+      // Create container WITHOUT AutoRemove so we can get logs after exit
+      const createBody = {
+        Image: config.image,
+        Cmd: config.cmd,
+        WorkingDir: config.workdir ?? "/workspace",
+        Env: config.env
+          ? Object.entries(config.env).map(([k, v]) => `${k}=${v}`)
+          : [],
+        Labels: {
+          "ccphone.managed": "true",
+          ...config.labels,
+        },
+        NetworkDisabled: true,
+        HostConfig: {
+          // Note: AutoRemove is false so we can get logs after container exits
+          AutoRemove: false,
+          ReadonlyRootfs: true,
+          Memory: DOCKER_RESOURCE_LIMITS.memoryBytes,
+          NanoCpus: DOCKER_RESOURCE_LIMITS.cpuCount * 1_000_000_000,
+          PidsLimit: DOCKER_RESOURCE_LIMITS.pidsLimit,
+          Tmpfs: {
+            "/workspace": "rw,noexec,nosuid,size=100m",
+          },
+        },
+      };
+
+      const createResponse = yield* dockerFetch("/containers/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(createBody),
+      });
+
+      const createData = yield* parseDockerResponse<DockerCreateResponse>(
+        createResponse,
+        "create container"
+      );
+
+      const containerId = createData.Id;
+
+      // Start container
+      const startResponse = yield* dockerFetch(
+        `/containers/${containerId}/start`,
+        { method: "POST" }
+      );
+
+      if (!startResponse.ok && startResponse.status !== 304) {
+        const errorText = yield* Effect.tryPromise({
+          try: () => startResponse.text(),
+          catch: () => new DockerContainerError("Failed to read error", containerId),
+        });
+        return yield* Effect.fail(
+          new DockerContainerError(`Failed to start container: ${errorText}`, containerId)
+        );
+      }
+
+      // Wait for container with timeout
+      const waitEffect = Effect.gen(function* () {
+        const waitResponse = yield* dockerFetch(
+          `/containers/${containerId}/wait`,
+          { method: "POST" }
+        );
+        const waitData = yield* parseDockerResponse<DockerWaitResponse>(
+          waitResponse,
+          "wait for container"
+        );
+        return waitData.StatusCode;
+      });
+
+      const waitResult = yield* waitEffect.pipe(
+        Effect.timeout(timeoutDuration),
+        Effect.map(Option.some),
+        Effect.catchTag("TimeoutException", () => Effect.succeed(Option.none<number>()))
+      );
+
+      // Handle timeout - force kill, clean up, and return error
+      if (Option.isNone(waitResult)) {
+        // Stop the container forcefully
+        yield* dockerFetch(`/containers/${containerId}/stop?t=5`, { method: "POST" }).pipe(
+          Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
+        );
+
+        // Clean up: remove container
+        yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
+          Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
+        );
+
+        return yield* Effect.fail(
+          new DockerTimeoutError(
+            `Container exceeded timeout of ${timeoutSeconds} seconds`,
+            containerId,
+            timeoutSeconds
+          )
+        );
+      }
+
+      const exitCode = waitResult.value;
+
+      // Get container logs (container is still available since AutoRemove=false)
+      const logs = yield* Effect.gen(function* () {
+        const stdoutResponse = yield* dockerFetch(
+          `/containers/${containerId}/logs?stdout=true&stderr=false`
+        );
+        const stderrResponse = yield* dockerFetch(
+          `/containers/${containerId}/logs?stdout=false&stderr=true`
+        );
+
+        const stdout = yield* Effect.tryPromise({
+          try: () => stdoutResponse.text(),
+          catch: () => new DockerContainerError("Failed to read stdout", containerId),
+        });
+        const stderr = yield* Effect.tryPromise({
+          try: () => stderrResponse.text(),
+          catch: () => new DockerContainerError("Failed to read stderr", containerId),
+        });
+
+        const stripDockerHeaders = (text: string): string => {
+          return text.replace(/[\x00-\x08]/g, "");
+        };
+
+        return {
+          stdout: stripDockerHeaders(stdout),
+          stderr: stripDockerHeaders(stderr),
+        };
+      }).pipe(
+        Effect.catchAll(() =>
+          Effect.succeed({ stdout: "", stderr: "Failed to capture output" })
+        )
+      );
+
+      // Clean up: remove container after getting logs
+      yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
+        Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
+      );
+
+      return {
+        containerId,
+        exitCode,
+        stdout: logs.stdout,
+        stderr: logs.stderr,
+      };
     }),
 });

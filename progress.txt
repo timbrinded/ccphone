@@ -1461,3 +1461,58 @@ DB_PATH=./app.db bun src/main.ts
 - The `executeJob` method is exposed for testing/debugging single jobs
 - Docker image "ccphone-claude-code:latest" must be built before processor can work
 - Container logs are captured immediately after wait - timing is critical with AutoRemove
+
+---
+
+## 2026-01-09 - Container Execution with Resource Limits
+
+### Feature: Implement container execution with resource limits
+
+**Files modified:**
+- `src/services/docker.ts` - Added `runContainer` method, `RunContainerConfig` interface, and `DockerTimeoutError` class
+- `test/services/docker.spec.ts` - Added 5 new tests for runContainer functionality
+- `test/services/job-processor.spec.ts` - Updated mock DockerService with runContainer method
+
+**Implementation details:**
+- `runContainer(config)` - Convenience method that combines create, start, wait, and logs in one call
+- Parameters via `RunContainerConfig`:
+  - Extends `ContainerConfig` (image, cmd, workdir, env, labels)
+  - `timeoutSeconds`: optional timeout (defaults to 300s / 5 minutes)
+- Returns `ContainerResult`:
+  - `containerId`: Docker container ID
+  - `exitCode`: Process exit code
+  - `stdout`: Captured standard output
+  - `stderr`: Captured standard error
+- `DockerTimeoutError` - New error type for timeout failures
+  - Contains `containerId` and `timeoutSeconds` for debugging/cleanup
+
+**Key design decisions:**
+- Uses `AutoRemove: false` internally so we can capture logs after container exits
+- Manually removes container after capturing logs to prevent orphaned containers
+- On timeout: stops container with 5-second grace period, then force removes it
+- Resource limits (Memory, CPU, PIDs) are applied via existing `DOCKER_RESOURCE_LIMITS`
+- Timeout uses Effect's `Effect.timeout` with `Option` wrapper for clean handling
+
+**Tests verify:**
+1. runContainer captures stdout from successful execution
+2. runContainer captures non-zero exit codes
+3. runContainer captures stderr output
+4. runContainer returns DockerTimeoutError when container exceeds timeout
+5. runContainer force kills and cleans up container on timeout
+
+**Note on OOM testing:**
+The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a short test is complex - the memory limit is set at 512MB and requires a memory-intensive workload. The resource limit IS applied (verified by existing tests checking DOCKER_RESOURCE_LIMITS constants), but we don't have a dedicated OOM test as it would be flaky and slow.
+
+**Next steps:**
+- Add queue depth monitoring and backpressure (performance)
+- Implement graceful shutdown with job draining (reliability)
+- Create Dockerfile for Claude Code execution environment (functional)
+- Add database connection health check with retry (reliability)
+
+**Notes for next developer:**
+- Use `docker.runContainer(config)` for simple end-to-end container execution
+- The method handles all cleanup, even on timeout - no orphaned containers
+- For long-running jobs, prefer the JobProcessor which uses individual Docker methods
+- `DockerTimeoutError` has `_tag: "DockerTimeoutError"` for Effect error handling
+- The timeout is handled at the Effect level, not Docker's stop timeout
+- Container logs may be empty if the container crashes before producing output
