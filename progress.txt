@@ -1690,3 +1690,51 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - The `dbHealthCheck()` method is fire-and-forget - check `result.status` instead of catching errors
 - This service is designed to be composed with DockerService for a comprehensive health endpoint
 - The ComponentHealth type is intended to be reused for other component checks (Docker, queue, etc.)
+
+---
+
+## 2026-01-09 - Docker Daemon Health Check
+
+### Feature: Add Docker daemon health check
+
+**Files modified:**
+- `src/services/health.ts` - Added `dockerHealthCheck` method to HealthService interface and implementation
+- `test/services/health.spec.ts` - Added 5 new tests for Docker health check, updated existing tests to provide DockerService layer
+
+**Implementation details:**
+- `dockerHealthCheck()` pings the Docker daemon via `DockerService.ping()`
+- Returns `ComponentHealth` with:
+  - `status`: "healthy" | "unhealthy"
+  - `latencyMs`: Time taken for the ping operation
+  - `error`: Optional error message for unhealthy state
+- Retry policy: Exponential backoff with 3 max attempts (100ms, 200ms, 400ms) - same as dbHealthCheck
+- **Never throws** - always returns a ComponentHealth result (fire-and-forget pattern)
+- Handles two failure modes:
+  1. Connection errors (Docker daemon unreachable)
+  2. Ping returning false (daemon reachable but unhealthy)
+- HealthServiceLive now depends on both `Db` and `DockerService`
+
+**Design decisions:**
+- Reused `ComponentHealth` interface for consistency with `dbHealthCheck`
+- Shared retry policy between DB and Docker health checks (DRY principle)
+- `runDockerHealthPing` helper converts DockerService errors to HealthCheckError
+- Fire-and-forget pattern matches dbHealthCheck - errors captured in result, not thrown
+
+**Tests verify:**
+1. Returns healthy status when Docker daemon is accessible (mock ping returns true)
+2. Reports latency as reasonable value (< 1 second for ping)
+3. Returns unhealthy status when Docker daemon connection fails (with error message)
+4. Returns unhealthy status when Docker ping returns false (with "ping returned false" message)
+5. Never throws - always returns ComponentHealth result
+
+**Next steps:**
+- Create GET /health endpoint with component status (observability)
+- Implement container cleanup on crash/restart (reliability)
+- Add error recovery for Docker API failures (reliability)
+
+**Notes for next developer:**
+- HealthService now depends on BOTH Db and DockerService - compose layers: `HealthServiceLive.pipe(Layer.provide(Layer.merge(DbLive, DockerServiceLive)))`
+- Use `yield* HealthService` then call `health.dockerHealthCheck()` - returns Effect<ComponentHealth, never>
+- Both `dbHealthCheck` and `dockerHealthCheck` use the same retry policy (3 attempts, exponential backoff)
+- The ComponentHealth type is consistent across both checks - suitable for building a unified /health endpoint
+- Mock DockerService in tests using `createMockDockerService(pingResult, pingError?)` helper

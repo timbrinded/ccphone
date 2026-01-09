@@ -360,7 +360,7 @@
       "Test: With Docker running, health check passes",
       "Test: With Docker stopped, health check fails with appropriate error"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",
