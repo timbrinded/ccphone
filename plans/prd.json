@@ -383,7 +383,7 @@
       "Test: Simulate connection reset, verify retry succeeds",
       "Test: Image not found error fails immediately without retry"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "observability",

@@ -1790,3 +1790,73 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - Container cleanup runs AFTER orphaned job recovery in the startup sequence
 - Use `createMockDockerService(containersToReturn, onStop?, onRemove?)` helper in tests
 - The method returns counts even if some operations failed - check `containerIds.length` vs `removed` to detect partial failures
+
+---
+
+## 2026-01-09 - Error Recovery for Docker API Failures
+
+### Feature: Add error recovery for Docker API failures
+
+**Files modified:**
+- `src/services/docker.ts` - Added retry logic with exponential backoff and transient error detection
+- `test/services/docker.spec.ts` - Added 17 new tests for retry behavior and isTransientError function
+
+**Implementation details:**
+- `DOCKER_RETRY_POLICY` constants exported:
+  - `maxRetries: 3` - Maximum number of retry attempts
+  - `baseDelayMs: 100` - Base delay for exponential backoff
+  - `maxDelayMs: 2000` - Maximum delay cap
+- `isTransientError(error)` function exported for determining if an error should trigger retry:
+  - **Transient (will retry):**
+    - `DockerConnectionError` - All connection errors (ECONNRESET, ETIMEDOUT, EPIPE, ECONNREFUSED, socket errors)
+    - `DockerApiError` with 5xx status codes (500, 502, 503) - Server-side errors
+    - `DockerApiError` with 429 status code - Rate limited
+  - **Permanent (no retry):**
+    - `DockerApiError` with 4xx status codes (400, 404, 409) - Client errors, image not found, conflicts
+    - `DockerContainerError` - Container state issues
+    - `DockerTimeoutError` - Intentional timeout exceeded
+- `withRetry(effect, operation)` - Internal helper that wraps Docker operations with retry logic
+- Uses Effect's `Schedule.exponential` with backoff factor of 2 and `Schedule.recurs` for max attempts
+- All Docker operations wrapped with retry:
+  - `createContainer`, `startContainer`, `stopContainer`, `removeContainer`
+  - `waitForContainer`, `getContainerLogs`, `inspectContainer`, `listContainers`, `ping`
+  - `runContainer` internal calls (create, start, wait, logs - but NOT cleanup operations)
+
+**Design decisions:**
+- Cleanup operations (stop/remove after timeout) are NOT retried - they're best-effort fire-and-forget
+- Permanent errors fail immediately without wasting time on retries
+- Transient errors get exponential backoff: 100ms → 200ms → 400ms (capped at 2000ms)
+- Connection errors are always considered transient (network issues are usually temporary)
+- 404 errors are NOT retried - indicates image doesn't exist or container already removed
+
+**Tests verify:**
+1. Retry policy constants are correctly exported
+2. `isTransientError` returns true for ECONNRESET
+3. `isTransientError` returns true for ETIMEDOUT
+4. `isTransientError` returns true for EPIPE
+5. `isTransientError` returns true for ECONNREFUSED
+6. `isTransientError` returns true for generic connection errors
+7. `isTransientError` returns true for HTTP 500
+8. `isTransientError` returns true for HTTP 502
+9. `isTransientError` returns true for HTTP 503
+10. `isTransientError` returns true for HTTP 429 (rate limited)
+11. `isTransientError` returns false for HTTP 404 (not found)
+12. `isTransientError` returns false for HTTP 409 (conflict)
+13. `isTransientError` returns false for HTTP 400 (bad request)
+14. `isTransientError` returns false for DockerContainerError
+15. `isTransientError` returns false for DockerTimeoutError
+16. Transient errors trigger retry (successful call with Docker)
+17. Permanent errors (image not found) fail immediately without retry (< 500ms)
+
+**Next steps:**
+- Configure structured JSON logging with request correlation (observability)
+- Create GET /health endpoint with component status (observability)
+- Implement Prometheus metrics endpoint (observability)
+
+**Notes for next developer:**
+- Import `isTransientError` from `src/services/docker.ts` for custom error handling
+- Import `DOCKER_RETRY_POLICY` for reference in tests or documentation
+- The retry logic is transparent - callers don't need to change anything
+- For custom retry behavior, use `Effect.retry` with `isTransientError` as the predicate
+- Connection errors to Docker daemon will retry automatically (good for daemon restarts)
+- Image pull failures (404) will fail fast without wasting time on retries

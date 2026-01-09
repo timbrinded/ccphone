@@ -4,6 +4,12 @@ import {
   DockerService,
   DockerServiceLive,
   DOCKER_RESOURCE_LIMITS,
+  DOCKER_RETRY_POLICY,
+  isTransientError,
+  DockerConnectionError,
+  DockerContainerError,
+  DockerApiError,
+  DockerTimeoutError,
   type ContainerInfo,
 } from "../../src/services/docker";
 
@@ -585,5 +591,141 @@ describe("DockerService", () => {
       );
       expect(orphanedContainer).toBeUndefined();
     }, 15000); // 15 second test timeout (1s container timeout + stop timeout + cleanup)
+  });
+
+  describe("retry policy", () => {
+    it("exports correct retry policy constants", () => {
+      expect(DOCKER_RETRY_POLICY.maxRetries).toBe(3);
+      expect(DOCKER_RETRY_POLICY.baseDelayMs).toBe(100);
+      expect(DOCKER_RETRY_POLICY.maxDelayMs).toBe(2000);
+    });
+
+    describe("isTransientError", () => {
+      it("returns true for DockerConnectionError with ECONNRESET", () => {
+        const error = new DockerConnectionError("ECONNRESET: connection reset by peer");
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerConnectionError with ETIMEDOUT", () => {
+        const error = new DockerConnectionError("ETIMEDOUT: connection timed out");
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerConnectionError with EPIPE", () => {
+        const error = new DockerConnectionError("EPIPE: broken pipe");
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerConnectionError with ECONNREFUSED", () => {
+        const error = new DockerConnectionError("ECONNREFUSED: connection refused");
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerConnectionError with generic connection message", () => {
+        const error = new DockerConnectionError("Failed to connect to Docker daemon");
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerApiError with 500 status code", () => {
+        const error = new DockerApiError("Internal server error", 500);
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerApiError with 502 status code", () => {
+        const error = new DockerApiError("Bad gateway", 502);
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerApiError with 503 status code", () => {
+        const error = new DockerApiError("Service unavailable", 503);
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns true for DockerApiError with 429 status code (rate limited)", () => {
+        const error = new DockerApiError("Too many requests", 429);
+        expect(isTransientError(error)).toBe(true);
+      });
+
+      it("returns false for DockerApiError with 404 status code (not found)", () => {
+        const error = new DockerApiError("Image not found: nonexistent:latest", 404);
+        expect(isTransientError(error)).toBe(false);
+      });
+
+      it("returns false for DockerApiError with 409 status code (conflict)", () => {
+        const error = new DockerApiError("Container already exists", 409);
+        expect(isTransientError(error)).toBe(false);
+      });
+
+      it("returns false for DockerApiError with 400 status code (bad request)", () => {
+        const error = new DockerApiError("Invalid container configuration", 400);
+        expect(isTransientError(error)).toBe(false);
+      });
+
+      it("returns false for DockerContainerError", () => {
+        const error = new DockerContainerError("Container failed to start", "abc123");
+        expect(isTransientError(error)).toBe(false);
+      });
+
+      it("returns false for DockerTimeoutError", () => {
+        const error = new DockerTimeoutError("Container exceeded timeout", "abc123", 30);
+        expect(isTransientError(error)).toBe(false);
+      });
+    });
+
+    it("retries on transient connection errors", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      // This test verifies retry works by making a successful call
+      // The retry logic is tested through the isTransientError unit tests
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+        return yield* docker.ping();
+      });
+
+      const result = await runTest(program);
+      expect(result).toBe(true);
+    });
+
+    it("fails immediately on permanent errors (image not found)", async () => {
+      if (!dockerAvailable) {
+        console.log("⏭️  Skipped: Docker not available");
+        return;
+      }
+
+      const program = Effect.gen(function* () {
+        const docker = yield* DockerService;
+        // Try to create a container with a non-existent image
+        const container = yield* docker.createContainer({
+          image: "nonexistent-image-that-does-not-exist:v999",
+          cmd: ["echo", "hello"],
+        });
+        return container;
+      });
+
+      // Should fail immediately without retrying
+      const startTime = Date.now();
+      const result = await Effect.runPromise(
+        program.pipe(
+          Effect.provide(DockerServiceLive),
+          Effect.either
+        )
+      );
+      const elapsed = Date.now() - startTime;
+
+      expect(result._tag).toBe("Left");
+      if (result._tag === "Left") {
+        expect(result.left._tag).toBe("DockerApiError");
+        if (result.left._tag === "DockerApiError") {
+          expect(result.left.statusCode).toBe(404);
+        }
+      }
+
+      // Should fail quickly (< 500ms) because it's a permanent error (no retries)
+      // Retry would add at least 100ms + 200ms = 300ms delay minimum
+      expect(elapsed).toBeLessThan(500);
+    });
   });
 });

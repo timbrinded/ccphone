@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Duration, Option } from "effect";
+import { Context, Effect, Layer, Duration, Option, Schedule } from "effect";
 
 /**
  * DockerService provides secure container management for Claude Code execution.
@@ -51,6 +51,93 @@ export type DockerError =
   | DockerContainerError
   | DockerApiError
   | DockerTimeoutError;
+
+/**
+ * Retry policy configuration for Docker API calls.
+ * Retries transient errors (connection reset, timeout) but not permanent errors (404, 409).
+ */
+export const DOCKER_RETRY_POLICY = {
+  /** Maximum number of retry attempts */
+  maxRetries: 3,
+  /** Base delay between retries in milliseconds */
+  baseDelayMs: 100,
+  /** Maximum delay cap in milliseconds */
+  maxDelayMs: 2000,
+} as const;
+
+/**
+ * Check if an error is transient and should be retried.
+ * Transient errors include: connection reset, timeout, socket errors.
+ * Permanent errors (404 not found, 409 conflict) should NOT be retried.
+ */
+export const isTransientError = (error: DockerError): boolean => {
+  // DockerConnectionError is always transient (network issues)
+  if (error._tag === "DockerConnectionError") {
+    const msg = error.message.toLowerCase();
+    // Check for common transient network errors
+    return (
+      msg.includes("econnreset") ||
+      msg.includes("etimedout") ||
+      msg.includes("epipe") ||
+      msg.includes("econnrefused") ||
+      msg.includes("socket") ||
+      msg.includes("network") ||
+      msg.includes("connection") ||
+      msg.includes("timeout") ||
+      // Default: connection errors are usually transient
+      true
+    );
+  }
+
+  // DockerApiError: check HTTP status codes
+  if (error._tag === "DockerApiError") {
+    const code = error.statusCode;
+    // 5xx errors are server-side and potentially transient
+    if (code && code >= 500) return true;
+    // 429 Too Many Requests - transient, should retry with backoff
+    if (code === 429) return true;
+    // 4xx errors are client errors - NOT transient (don't retry)
+    // 404 Not Found, 409 Conflict, 400 Bad Request - permanent failures
+    return false;
+  }
+
+  // DockerContainerError: generally not transient (container state issues)
+  if (error._tag === "DockerContainerError") {
+    return false;
+  }
+
+  // DockerTimeoutError: not transient (intentional timeout exceeded)
+  if (error._tag === "DockerTimeoutError") {
+    return false;
+  }
+
+  return false;
+};
+
+/**
+ * Create a retry schedule for transient Docker errors.
+ * Uses exponential backoff with jitter.
+ */
+const createRetrySchedule = <E>() =>
+  Schedule.exponential(Duration.millis(DOCKER_RETRY_POLICY.baseDelayMs), 2).pipe(
+    Schedule.upTo(Duration.millis(DOCKER_RETRY_POLICY.maxDelayMs)),
+    Schedule.compose(Schedule.recurs(DOCKER_RETRY_POLICY.maxRetries))
+  );
+
+/**
+ * Wrap a Docker operation with retry logic for transient errors.
+ * Permanent errors (404 not found, 409 conflict) fail immediately without retry.
+ */
+const withRetry = <A>(
+  effect: Effect.Effect<A, DockerError>,
+  operation: string
+): Effect.Effect<A, DockerError> =>
+  effect.pipe(
+    Effect.retry({
+      schedule: createRetrySchedule(),
+      while: (error) => isTransientError(error),
+    })
+  );
 
 // Container configuration
 export interface ContainerConfig {
@@ -258,212 +345,239 @@ const mapDockerState = (state: string): ContainerInfo["state"] => {
 // Live implementation using Docker Engine API
 export const DockerServiceLive = Layer.succeed(DockerService, {
   createContainer: (config: ContainerConfig) =>
-    Effect.gen(function* () {
-      const body = {
-        Image: config.image,
-        Cmd: config.cmd,
-        WorkingDir: config.workdir ?? "/workspace",
-        Env: config.env
-          ? Object.entries(config.env).map(([k, v]) => `${k}=${v}`)
-          : [],
-        Labels: {
-          "ccphone.managed": "true",
-          ...config.labels,
-        },
-        // Security defaults from PRD
-        NetworkDisabled: true,
-        HostConfig: {
-          AutoRemove: true,
-          ReadonlyRootfs: true,
-          Memory: DOCKER_RESOURCE_LIMITS.memoryBytes,
-          NanoCpus: DOCKER_RESOURCE_LIMITS.cpuCount * 1_000_000_000,
-          PidsLimit: DOCKER_RESOURCE_LIMITS.pidsLimit,
-          // Tmpfs mount for /workspace to allow writing in read-only rootfs
-          Tmpfs: {
-            "/workspace": "rw,noexec,nosuid,size=100m",
+    withRetry(
+      Effect.gen(function* () {
+        const body = {
+          Image: config.image,
+          Cmd: config.cmd,
+          WorkingDir: config.workdir ?? "/workspace",
+          Env: config.env
+            ? Object.entries(config.env).map(([k, v]) => `${k}=${v}`)
+            : [],
+          Labels: {
+            "ccphone.managed": "true",
+            ...config.labels,
           },
-        },
-      };
+          // Security defaults from PRD
+          NetworkDisabled: true,
+          HostConfig: {
+            AutoRemove: true,
+            ReadonlyRootfs: true,
+            Memory: DOCKER_RESOURCE_LIMITS.memoryBytes,
+            NanoCpus: DOCKER_RESOURCE_LIMITS.cpuCount * 1_000_000_000,
+            PidsLimit: DOCKER_RESOURCE_LIMITS.pidsLimit,
+            // Tmpfs mount for /workspace to allow writing in read-only rootfs
+            Tmpfs: {
+              "/workspace": "rw,noexec,nosuid,size=100m",
+            },
+          },
+        };
 
-      const response = yield* dockerFetch("/containers/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+        const response = yield* dockerFetch("/containers/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
 
-      const data = yield* parseDockerResponse<DockerCreateResponse>(
-        response,
-        "create container"
-      );
+        const data = yield* parseDockerResponse<DockerCreateResponse>(
+          response,
+          "create container"
+        );
 
-      return {
-        id: data.Id,
-        image: config.image,
-        state: "created" as const,
-      };
-    }),
+        return {
+          id: data.Id,
+          image: config.image,
+          state: "created" as const,
+        };
+      }),
+      "createContainer"
+    ),
 
   startContainer: (containerId: string) =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch(
-        `/containers/${containerId}/start`,
-        { method: "POST" }
-      );
-
-      if (!response.ok && response.status !== 304) {
-        // 304 means already started
-        const errorText = yield* Effect.tryPromise({
-          try: () => response.text(),
-          catch: () => new DockerContainerError("Failed to read error", containerId),
-        });
-        return yield* Effect.fail(
-          new DockerContainerError(
-            `Failed to start container: ${errorText}`,
-            containerId
-          )
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch(
+          `/containers/${containerId}/start`,
+          { method: "POST" }
         );
-      }
-    }).pipe(Effect.asVoid),
+
+        if (!response.ok && response.status !== 304) {
+          // 304 means already started
+          const errorText = yield* Effect.tryPromise({
+            try: () => response.text(),
+            catch: () => new DockerContainerError("Failed to read error", containerId),
+          });
+          return yield* Effect.fail(
+            new DockerContainerError(
+              `Failed to start container: ${errorText}`,
+              containerId
+            )
+          );
+        }
+      }).pipe(Effect.asVoid),
+      "startContainer"
+    ),
 
   stopContainer: (containerId: string, timeoutSeconds = 10) =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch(
-        `/containers/${containerId}/stop?t=${timeoutSeconds}`,
-        { method: "POST" }
-      );
-
-      if (!response.ok && response.status !== 304 && response.status !== 404) {
-        // 304 = already stopped, 404 = doesn't exist (already removed by AutoRemove)
-        const errorText = yield* Effect.tryPromise({
-          try: () => response.text(),
-          catch: () => new DockerContainerError("Failed to read error", containerId),
-        });
-        return yield* Effect.fail(
-          new DockerContainerError(
-            `Failed to stop container: ${errorText}`,
-            containerId
-          )
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch(
+          `/containers/${containerId}/stop?t=${timeoutSeconds}`,
+          { method: "POST" }
         );
-      }
-    }).pipe(Effect.asVoid),
+
+        if (!response.ok && response.status !== 304 && response.status !== 404) {
+          // 304 = already stopped, 404 = doesn't exist (already removed by AutoRemove)
+          const errorText = yield* Effect.tryPromise({
+            try: () => response.text(),
+            catch: () => new DockerContainerError("Failed to read error", containerId),
+          });
+          return yield* Effect.fail(
+            new DockerContainerError(
+              `Failed to stop container: ${errorText}`,
+              containerId
+            )
+          );
+        }
+      }).pipe(Effect.asVoid),
+      "stopContainer"
+    ),
 
   removeContainer: (containerId: string) =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch(
-        `/containers/${containerId}?force=true`,
-        { method: "DELETE" }
-      );
-
-      if (!response.ok && response.status !== 404) {
-        // 404 = doesn't exist (already removed by AutoRemove)
-        const errorText = yield* Effect.tryPromise({
-          try: () => response.text(),
-          catch: () => new DockerContainerError("Failed to read error", containerId),
-        });
-        return yield* Effect.fail(
-          new DockerContainerError(
-            `Failed to remove container: ${errorText}`,
-            containerId
-          )
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch(
+          `/containers/${containerId}?force=true`,
+          { method: "DELETE" }
         );
-      }
-    }).pipe(Effect.asVoid),
+
+        if (!response.ok && response.status !== 404) {
+          // 404 = doesn't exist (already removed by AutoRemove)
+          const errorText = yield* Effect.tryPromise({
+            try: () => response.text(),
+            catch: () => new DockerContainerError("Failed to read error", containerId),
+          });
+          return yield* Effect.fail(
+            new DockerContainerError(
+              `Failed to remove container: ${errorText}`,
+              containerId
+            )
+          );
+        }
+      }).pipe(Effect.asVoid),
+      "removeContainer"
+    ),
 
   waitForContainer: (containerId: string) =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch(
-        `/containers/${containerId}/wait`,
-        { method: "POST" }
-      );
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch(
+          `/containers/${containerId}/wait`,
+          { method: "POST" }
+        );
 
-      const data = yield* parseDockerResponse<DockerWaitResponse>(
-        response,
-        "wait for container"
-      );
+        const data = yield* parseDockerResponse<DockerWaitResponse>(
+          response,
+          "wait for container"
+        );
 
-      return data.StatusCode;
-    }),
+        return data.StatusCode;
+      }),
+      "waitForContainer"
+    ),
 
   getContainerLogs: (containerId: string) =>
-    Effect.gen(function* () {
-      // Docker logs API returns multiplexed stdout/stderr
-      // For simplicity, we fetch them separately
-      const stdoutResponse = yield* dockerFetch(
-        `/containers/${containerId}/logs?stdout=true&stderr=false`
-      );
-      const stderrResponse = yield* dockerFetch(
-        `/containers/${containerId}/logs?stdout=false&stderr=true`
-      );
+    withRetry(
+      Effect.gen(function* () {
+        // Docker logs API returns multiplexed stdout/stderr
+        // For simplicity, we fetch them separately
+        const stdoutResponse = yield* dockerFetch(
+          `/containers/${containerId}/logs?stdout=true&stderr=false`
+        );
+        const stderrResponse = yield* dockerFetch(
+          `/containers/${containerId}/logs?stdout=false&stderr=true`
+        );
 
-      const stdout = yield* Effect.tryPromise({
-        try: () => stdoutResponse.text(),
-        catch: () => new DockerContainerError("Failed to read stdout", containerId),
-      });
-      const stderr = yield* Effect.tryPromise({
-        try: () => stderrResponse.text(),
-        catch: () => new DockerContainerError("Failed to read stderr", containerId),
-      });
+        const stdout = yield* Effect.tryPromise({
+          try: () => stdoutResponse.text(),
+          catch: () => new DockerContainerError("Failed to read stdout", containerId),
+        });
+        const stderr = yield* Effect.tryPromise({
+          try: () => stderrResponse.text(),
+          catch: () => new DockerContainerError("Failed to read stderr", containerId),
+        });
 
-      // Docker prepends 8-byte header to each line, strip them
-      const stripDockerHeaders = (text: string): string => {
-        // Each frame has 8 byte header: [stream type (1), 0, 0, 0, size (4 big-endian)]
-        // For text logs, we can use a simple approach - strip non-printable prefix
-        return text.replace(/[\x00-\x08]/g, "");
-      };
+        // Docker prepends 8-byte header to each line, strip them
+        const stripDockerHeaders = (text: string): string => {
+          // Each frame has 8 byte header: [stream type (1), 0, 0, 0, size (4 big-endian)]
+          // For text logs, we can use a simple approach - strip non-printable prefix
+          return text.replace(/[\x00-\x08]/g, "");
+        };
 
-      return {
-        stdout: stripDockerHeaders(stdout),
-        stderr: stripDockerHeaders(stderr),
-      };
-    }),
+        return {
+          stdout: stripDockerHeaders(stdout),
+          stderr: stripDockerHeaders(stderr),
+        };
+      }),
+      "getContainerLogs"
+    ),
 
   inspectContainer: (containerId: string) =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch(`/containers/${containerId}/json`);
-      const data = yield* parseDockerResponse<DockerInspectResponse>(
-        response,
-        "inspect container"
-      );
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch(`/containers/${containerId}/json`);
+        const data = yield* parseDockerResponse<DockerInspectResponse>(
+          response,
+          "inspect container"
+        );
 
-      return {
-        id: data.Id,
-        image: data.Config.Image,
-        state: mapDockerState(data.State.Status),
-        exitCode: data.State.ExitCode,
-      };
-    }),
+        return {
+          id: data.Id,
+          image: data.Config.Image,
+          state: mapDockerState(data.State.Status),
+          exitCode: data.State.ExitCode,
+        };
+      }),
+      "inspectContainer"
+    ),
 
   listContainers: (labelFilter?: Record<string, string>) =>
-    Effect.gen(function* () {
-      const baseLabels = ["ccphone.managed=true"];
-      const additionalLabels = labelFilter
-        ? Object.entries(labelFilter).map(([k, v]) => `${k}=${v}`)
-        : [];
-      const filters = {
-        label: [...baseLabels, ...additionalLabels],
-      };
+    withRetry(
+      Effect.gen(function* () {
+        const baseLabels = ["ccphone.managed=true"];
+        const additionalLabels = labelFilter
+          ? Object.entries(labelFilter).map(([k, v]) => `${k}=${v}`)
+          : [];
+        const filters = {
+          label: [...baseLabels, ...additionalLabels],
+        };
 
-      const response = yield* dockerFetch(
-        `/containers/json?all=true&filters=${encodeURIComponent(JSON.stringify(filters))}`
-      );
+        const response = yield* dockerFetch(
+          `/containers/json?all=true&filters=${encodeURIComponent(JSON.stringify(filters))}`
+        );
 
-      const data = yield* parseDockerResponse<DockerListResponse[]>(
-        response,
-        "list containers"
-      );
+        const data = yield* parseDockerResponse<DockerListResponse[]>(
+          response,
+          "list containers"
+        );
 
-      return data.map((c) => ({
-        id: c.Id,
-        image: c.Image,
-        state: mapDockerState(c.State),
-      }));
-    }),
+        return data.map((c) => ({
+          id: c.Id,
+          image: c.Image,
+          state: mapDockerState(c.State),
+        }));
+      }),
+      "listContainers"
+    ),
 
   ping: () =>
-    Effect.gen(function* () {
-      const response = yield* dockerFetch("/_ping");
-      return response.ok;
-    }),
+    withRetry(
+      Effect.gen(function* () {
+        const response = yield* dockerFetch("/_ping");
+        return response.ok;
+      }),
+      "ping"
+    ),
 
   runContainer: (config: RunContainerConfig): Effect.Effect<ContainerResult, DockerError> =>
     Effect.gen(function* () {
@@ -497,11 +611,15 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
         },
       };
 
-      const createResponse = yield* dockerFetch("/containers/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(createBody),
-      });
+      // Create container with retry for transient errors
+      const createResponse = yield* withRetry(
+        dockerFetch("/containers/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(createBody),
+        }),
+        "runContainer.create"
+      );
 
       const createData = yield* parseDockerResponse<DockerCreateResponse>(
         createResponse,
@@ -510,10 +628,13 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
 
       const containerId = createData.Id;
 
-      // Start container
-      const startResponse = yield* dockerFetch(
-        `/containers/${containerId}/start`,
-        { method: "POST" }
+      // Start container with retry for transient errors
+      const startResponse = yield* withRetry(
+        dockerFetch(
+          `/containers/${containerId}/start`,
+          { method: "POST" }
+        ),
+        "runContainer.start"
       );
 
       if (!startResponse.ok && startResponse.status !== 304) {
@@ -526,18 +647,21 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
         );
       }
 
-      // Wait for container with timeout
-      const waitEffect = Effect.gen(function* () {
-        const waitResponse = yield* dockerFetch(
-          `/containers/${containerId}/wait`,
-          { method: "POST" }
-        );
-        const waitData = yield* parseDockerResponse<DockerWaitResponse>(
-          waitResponse,
-          "wait for container"
-        );
-        return waitData.StatusCode;
-      });
+      // Wait for container with timeout (retry inside wait effect)
+      const waitEffect = withRetry(
+        Effect.gen(function* () {
+          const waitResponse = yield* dockerFetch(
+            `/containers/${containerId}/wait`,
+            { method: "POST" }
+          );
+          const waitData = yield* parseDockerResponse<DockerWaitResponse>(
+            waitResponse,
+            "wait for container"
+          );
+          return waitData.StatusCode;
+        }),
+        "runContainer.wait"
+      );
 
       const waitResult = yield* waitEffect.pipe(
         Effect.timeout(timeoutDuration),
@@ -547,12 +671,12 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
 
       // Handle timeout - force kill, clean up, and return error
       if (Option.isNone(waitResult)) {
-        // Stop the container forcefully
+        // Stop the container forcefully (no retry - cleanup should be best effort)
         yield* dockerFetch(`/containers/${containerId}/stop?t=5`, { method: "POST" }).pipe(
           Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
         );
 
-        // Clean up: remove container
+        // Clean up: remove container (no retry - cleanup should be best effort)
         yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
           Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
         );
@@ -568,39 +692,42 @@ export const DockerServiceLive = Layer.succeed(DockerService, {
 
       const exitCode = waitResult.value;
 
-      // Get container logs (container is still available since AutoRemove=false)
-      const logs = yield* Effect.gen(function* () {
-        const stdoutResponse = yield* dockerFetch(
-          `/containers/${containerId}/logs?stdout=true&stderr=false`
-        );
-        const stderrResponse = yield* dockerFetch(
-          `/containers/${containerId}/logs?stdout=false&stderr=true`
-        );
+      // Get container logs with retry (container is still available since AutoRemove=false)
+      const logs = yield* withRetry(
+        Effect.gen(function* () {
+          const stdoutResponse = yield* dockerFetch(
+            `/containers/${containerId}/logs?stdout=true&stderr=false`
+          );
+          const stderrResponse = yield* dockerFetch(
+            `/containers/${containerId}/logs?stdout=false&stderr=true`
+          );
 
-        const stdout = yield* Effect.tryPromise({
-          try: () => stdoutResponse.text(),
-          catch: () => new DockerContainerError("Failed to read stdout", containerId),
-        });
-        const stderr = yield* Effect.tryPromise({
-          try: () => stderrResponse.text(),
-          catch: () => new DockerContainerError("Failed to read stderr", containerId),
-        });
+          const stdout = yield* Effect.tryPromise({
+            try: () => stdoutResponse.text(),
+            catch: () => new DockerContainerError("Failed to read stdout", containerId),
+          });
+          const stderr = yield* Effect.tryPromise({
+            try: () => stderrResponse.text(),
+            catch: () => new DockerContainerError("Failed to read stderr", containerId),
+          });
 
-        const stripDockerHeaders = (text: string): string => {
-          return text.replace(/[\x00-\x08]/g, "");
-        };
+          const stripDockerHeaders = (text: string): string => {
+            return text.replace(/[\x00-\x08]/g, "");
+          };
 
-        return {
-          stdout: stripDockerHeaders(stdout),
-          stderr: stripDockerHeaders(stderr),
-        };
-      }).pipe(
+          return {
+            stdout: stripDockerHeaders(stdout),
+            stderr: stripDockerHeaders(stderr),
+          };
+        }),
+        "runContainer.logs"
+      ).pipe(
         Effect.catchAll(() =>
           Effect.succeed({ stdout: "", stderr: "Failed to capture output" })
         )
       );
 
-      // Clean up: remove container after getting logs
+      // Clean up: remove container after getting logs (no retry - cleanup should be best effort)
       yield* dockerFetch(`/containers/${containerId}?force=true`, { method: "DELETE" }).pipe(
         Effect.catchAll(() => Effect.succeed(undefined as unknown as Response))
       );
