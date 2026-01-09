@@ -128,12 +128,13 @@ describe("Database Schema - api_keys table", () => {
       .where(sql`${apiKeys.id} = ${testRecord.id}`);
 
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe(testRecord.id);
-    expect(result[0].keyHash).toBe(testRecord.keyHash);
-    expect(result[0].userId).toBe(testRecord.userId);
-    expect(result[0].rateLimit).toBe(100);
-    expect(result[0].isActive).toBe(true);
-    expect(result[0].lastUsedAt).toBeNull();
+    const row = result[0]!;
+    expect(row.id).toBe(testRecord.id);
+    expect(row.keyHash).toBe(testRecord.keyHash);
+    expect(row.userId).toBe(testRecord.userId);
+    expect(row.rateLimit).toBe(100);
+    expect(row.isActive).toBe(true);
+    expect(row.lastUsedAt).toBeNull();
   });
 
   it("enforces NOT NULL constraints", () => {
@@ -161,7 +162,7 @@ describe("Database Schema - api_keys table", () => {
       .from(apiKeys)
       .where(sql`${apiKeys.id} = ${testRecord.id}`);
 
-    expect(result[0].rateLimit).toBe(60);
+    expect(result[0]!.rateLimit).toBe(60);
   });
 
   it("defaults is_active to true when not specified", async () => {
@@ -179,6 +180,6 @@ describe("Database Schema - api_keys table", () => {
       .from(apiKeys)
       .where(sql`${apiKeys.id} = ${testRecord.id}`);
 
-    expect(result[0].isActive).toBe(true);
+    expect(result[0]!.isActive).toBe(true);
   });
 });

@@ -163,3 +163,50 @@
 - Db depends on AppConfig - compose layers: `DbLive.pipe(Layer.provide(AppConfigLive))`
 - Use `yield* Db` in Effect generators to get the Drizzle client
 - The migration folder path is hardcoded to `./src/db/migrations` in migrate.ts
+
+---
+
+## 2026-01-09 - ApiKeyRepository Service for CRUD Operations
+
+### Feature: Implement ApiKeyRepository service for CRUD operations
+
+**Files created:**
+- `src/repositories/api-key.ts` - ApiKeyRepository Effect.Service with CRUD methods
+- `src/repositories/index.ts` - Module re-exports
+- `test/repositories/api-key.spec.ts` - Test suite for repository operations
+
+**Files modified:**
+- `test/db/schema.spec.ts` - Fixed type errors with array indexing (added non-null assertions)
+
+**Implementation details:**
+- ApiKeyRepository is a Context.Tag for dependency injection
+- ApiKeyRepositoryLive is the Layer that wraps Drizzle ORM operations
+- Methods implemented:
+  - `create(input)` - Generates UUID, inserts record, returns full ApiKeyRecord
+  - `findByHash(hash)` - Returns `Option.some(record)` for active keys, `Option.none()` for inactive/missing
+  - `updateLastUsed(id)` - Updates lastUsedAt timestamp to current time
+  - `deactivate(id)` - Sets isActive to false (soft delete)
+- Uses `crypto.randomUUID()` for ID generation
+- All operations return Effect types with typed ApiKeyRepositoryError on failure
+- findByHash filters out deactivated keys (only returns active keys)
+
+**Tests verify:**
+1. create inserts row and returns ApiKeyRecord with generated UUID
+2. create uses default rate_limit (60) when not specified
+3. findByHash returns Option.some for existing active key
+4. findByHash returns Option.none for non-existent key
+5. findByHash returns Option.none for deactivated key
+6. updateLastUsed sets lastUsedAt timestamp
+7. deactivate sets isActive to false
+
+**Next steps:**
+- Build API key authentication middleware for HTTP requests (security)
+- Implement token bucket rate limiting per API key (security)
+- Define Job schema with branded types (functional)
+
+**Notes for next developer:**
+- ApiKeyRepository depends on Db - compose layers: `ApiKeyRepositoryLive.pipe(Layer.provide(DbLive))`
+- Use `yield* ApiKeyRepository` in Effect generators to access the service
+- The `findByHash` method is designed for authentication - it only returns active keys
+- For audit purposes, deactivated keys remain in the database (soft delete pattern)
+- When testing, use `Effect.provide(testLayer)` where testLayer provides both Db and ApiKeyRepository

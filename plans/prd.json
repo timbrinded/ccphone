@@ -57,7 +57,7 @@
       "Test: findByHash returns Option.none for non-existent key",
       "Test: deactivate sets is_active=false"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
