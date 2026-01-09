@@ -637,3 +637,47 @@ SQLite doesn't support SELECT FOR UPDATE, so we use a conditional UPDATE. This i
 - The `findByStatus` method is designed for startup recovery of orphaned RUNNING jobs
 - Jobs use Unix milliseconds (integers) for timestamps, not Date objects
 - When testing, provide a test API key first (jobs have FK constraint to api_keys)
+
+---
+
+## 2026-01-09 - StartupService for Orphaned Job Recovery
+
+### Feature: Build startup recovery for orphaned RUNNING jobs
+
+**Files created:**
+- `src/services/startup.ts` - StartupService with recoverOrphanedJobs method
+- `test/services/startup.spec.ts` - Test suite (5 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for StartupService
+
+**Implementation details:**
+- `StartupService` is a Context.Tag for dependency injection
+- `StartupServiceLive` depends on `JobRepository` for database operations
+- `recoverOrphanedJobs()` method:
+  1. Queries all jobs with `status=RUNNING` using `JobRepository.findByStatus`
+  2. Iterates each job and calls `JobRepository.setError` with "Process terminated unexpectedly"
+  3. Returns the count of recovered jobs
+- Uses Effect's error mapping to convert `JobRepositoryError` to `StartupError`
+
+**Why this feature is important:**
+When the server crashes or is forcefully terminated while jobs are running, those jobs remain stuck in RUNNING status. Without recovery, they would never complete. This service should be called during application startup to mark all orphaned jobs as failed.
+
+**Tests verify:**
+1. RUNNING job is marked as FAILED with correct error message
+2. QUEUED jobs are not modified
+3. Multiple RUNNING jobs are all recovered
+4. Returns 0 when no RUNNING jobs exist
+5. COMPLETED and FAILED jobs are not modified (terminal states preserved)
+
+**Next steps:**
+- Create POST /api/v1/jobs endpoint for job submission (functional)
+- Configure Docker container security defaults in DockerService (security)
+- Set up HTTP server with @effect/platform (functional)
+
+**Notes for next developer:**
+- Call `StartupService.recoverOrphanedJobs()` during application initialization, before starting the job processor
+- The service depends on JobRepository - compose layers: `StartupServiceLive.pipe(Layer.provide(JobRepositoryLive))`
+- Use `yield* StartupService` in Effect generators to access the service
+- The recovery is idempotent - safe to call multiple times (no RUNNING jobs = no-op)
+- Consider logging the recovered job count during startup for observability

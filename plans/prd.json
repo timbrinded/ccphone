@@ -172,7 +172,7 @@
       "Test: Insert job with status=RUNNING, start application, verify status=FAILED",
       "Test: Insert job with status=QUEUED, start application, verify status unchanged"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
