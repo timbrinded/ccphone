@@ -17,17 +17,90 @@ import {
   JobRepository,
   JobRepositoryLive,
 } from "../../src/repositories/job";
-import { StartupService, StartupServiceLive } from "../../src/services/startup";
+import {
+  StartupService,
+  StartupServiceLive,
+  type ContainerCleanupResult,
+} from "../../src/services/startup";
+import {
+  DockerService,
+  type DockerServiceInterface,
+  type ContainerInfo,
+  type ContainerConfig,
+  type RunContainerConfig,
+  type DockerError,
+} from "../../src/services/docker";
 import { JobStatus } from "../../src/schemas/job";
 import { unlinkSync, existsSync } from "node:fs";
 
 const TEST_DB_PATH = "./test-startup-service.db";
 
+/**
+ * Create a mock DockerService for testing.
+ * Returns the mocked containers list when listContainers is called.
+ */
+function createMockDockerService(
+  containersToReturn: readonly ContainerInfo[] = [],
+  onStop?: (containerId: string) => void,
+  onRemove?: (containerId: string) => void
+): DockerServiceInterface {
+  return {
+    createContainer: (_config: ContainerConfig) =>
+      Effect.succeed({
+        id: crypto.randomUUID(),
+        image: "test-image",
+        state: "created" as const,
+      }),
+    startContainer: (_containerId: string) => Effect.succeed(undefined),
+    stopContainer: (containerId: string, _timeout?: number) => {
+      onStop?.(containerId);
+      return Effect.succeed(undefined);
+    },
+    removeContainer: (containerId: string) => {
+      onRemove?.(containerId);
+      return Effect.succeed(undefined);
+    },
+    waitForContainer: (_containerId: string) => Effect.succeed(0),
+    getContainerLogs: (_containerId: string) =>
+      Effect.succeed({ stdout: "", stderr: "" }),
+    inspectContainer: (_containerId: string) =>
+      Effect.succeed({
+        id: "test-id",
+        image: "test-image",
+        state: "exited" as const,
+        exitCode: 0,
+      }),
+    listContainers: (_labelFilter?: Record<string, string>) =>
+      Effect.succeed(containersToReturn),
+    ping: () => Effect.succeed(true),
+    runContainer: (_config: RunContainerConfig) =>
+      Effect.succeed({
+        containerId: crypto.randomUUID(),
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+      }),
+  };
+}
+
 describe("StartupService", () => {
   let sqlite: Database;
   let db: DbClient;
-  let testLayer: Layer.Layer<StartupService | JobRepository>;
   let testApiKeyId: string;
+
+  // Create test layers
+  function createTestLayer(
+    mockDocker: DockerServiceInterface
+  ): Layer.Layer<StartupService | JobRepository> {
+    const TestDbLayer = Layer.succeed(Db, db);
+    const TestDockerLayer = Layer.succeed(DockerService, mockDocker);
+    const TestJobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
+    const TestStartupLayer = StartupServiceLive.pipe(
+      Layer.provide(TestJobRepoLayer),
+      Layer.provide(TestDockerLayer)
+    );
+    return Layer.merge(TestJobRepoLayer, TestStartupLayer);
+  }
 
   beforeAll(async () => {
     // Clean up any existing test database
@@ -50,13 +123,6 @@ describe("StartupService", () => {
       rateLimit: 60,
       isActive: true,
     });
-
-    // Create a test layer that provides all dependencies
-    const TestDbLayer = Layer.succeed(Db, db);
-    const TestJobRepoLayer = JobRepositoryLive.pipe(Layer.provide(TestDbLayer));
-    const TestStartupLayer = StartupServiceLive.pipe(Layer.provide(TestJobRepoLayer));
-
-    testLayer = Layer.merge(TestJobRepoLayer, TestStartupLayer);
   });
 
   afterAll(() => {
@@ -74,6 +140,7 @@ describe("StartupService", () => {
 
   describe("recoverOrphanedJobs", () => {
     it("marks RUNNING jobs as FAILED with appropriate error message", async () => {
+      const testLayer = createTestLayer(createMockDockerService());
       const program = Effect.gen(function* () {
         const jobRepo = yield* JobRepository;
         const startup = yield* StartupService;
@@ -111,6 +178,7 @@ describe("StartupService", () => {
     });
 
     it("does not modify QUEUED jobs", async () => {
+      const testLayer = createTestLayer(createMockDockerService());
       const program = Effect.gen(function* () {
         const jobRepo = yield* JobRepository;
         const startup = yield* StartupService;
@@ -144,6 +212,7 @@ describe("StartupService", () => {
     });
 
     it("recovers multiple RUNNING jobs", async () => {
+      const testLayer = createTestLayer(createMockDockerService());
       const program = Effect.gen(function* () {
         const jobRepo = yield* JobRepository;
         const startup = yield* StartupService;
@@ -206,6 +275,7 @@ describe("StartupService", () => {
     });
 
     it("returns 0 when no RUNNING jobs exist", async () => {
+      const testLayer = createTestLayer(createMockDockerService());
       const program = Effect.gen(function* () {
         const startup = yield* StartupService;
 
@@ -223,6 +293,7 @@ describe("StartupService", () => {
     });
 
     it("does not modify COMPLETED or FAILED jobs", async () => {
+      const testLayer = createTestLayer(createMockDockerService());
       const program = Effect.gen(function* () {
         const jobRepo = yield* JobRepository;
         const startup = yield* StartupService;
@@ -269,6 +340,198 @@ describe("StartupService", () => {
         expect(failedResult.value.status).toBe(JobStatus.FAILED);
         expect(failedResult.value.error).toBe("Original error"); // Not overwritten
       }
+    });
+  });
+
+  describe("cleanupOrphanedContainers", () => {
+    it("returns empty result when no containers exist", async () => {
+      const testLayer = createTestLayer(createMockDockerService([]));
+      const program = Effect.gen(function* () {
+        const startup = yield* StartupService;
+        return yield* startup.cleanupOrphanedContainers();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(result.stopped).toBe(0);
+      expect(result.removed).toBe(0);
+      expect(result.containerIds).toHaveLength(0);
+    });
+
+    it("removes exited containers without stopping", async () => {
+      const orphanedContainers: ContainerInfo[] = [
+        { id: "container-1-abc123", image: "test:latest", state: "exited" },
+        { id: "container-2-def456", image: "test:latest", state: "exited" },
+      ];
+      const stoppedIds: string[] = [];
+      const removedIds: string[] = [];
+
+      const testLayer = createTestLayer(
+        createMockDockerService(
+          orphanedContainers,
+          (id) => stoppedIds.push(id),
+          (id) => removedIds.push(id)
+        )
+      );
+
+      const program = Effect.gen(function* () {
+        const startup = yield* StartupService;
+        return yield* startup.cleanupOrphanedContainers();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      // Exited containers should be removed but not stopped
+      expect(result.stopped).toBe(0);
+      expect(result.removed).toBe(2);
+      expect(result.containerIds).toContain("container-1-abc123");
+      expect(result.containerIds).toContain("container-2-def456");
+      expect(stoppedIds).toHaveLength(0); // No stop calls for exited containers
+      expect(removedIds).toHaveLength(2);
+    });
+
+    it("stops running containers before removing them", async () => {
+      const orphanedContainers: ContainerInfo[] = [
+        { id: "running-container-abc", image: "test:latest", state: "running" },
+      ];
+      const stoppedIds: string[] = [];
+      const removedIds: string[] = [];
+
+      const testLayer = createTestLayer(
+        createMockDockerService(
+          orphanedContainers,
+          (id) => stoppedIds.push(id),
+          (id) => removedIds.push(id)
+        )
+      );
+
+      const program = Effect.gen(function* () {
+        const startup = yield* StartupService;
+        return yield* startup.cleanupOrphanedContainers();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(result.stopped).toBe(1);
+      expect(result.removed).toBe(1);
+      expect(result.containerIds).toContain("running-container-abc");
+      expect(stoppedIds).toContain("running-container-abc");
+      expect(removedIds).toContain("running-container-abc");
+    });
+
+    it("handles mix of running and exited containers", async () => {
+      const orphanedContainers: ContainerInfo[] = [
+        { id: "running-1", image: "test:latest", state: "running" },
+        { id: "exited-1", image: "test:latest", state: "exited" },
+        { id: "running-2", image: "test:latest", state: "running" },
+        { id: "exited-2", image: "test:latest", state: "exited" },
+      ];
+      const stoppedIds: string[] = [];
+      const removedIds: string[] = [];
+
+      const testLayer = createTestLayer(
+        createMockDockerService(
+          orphanedContainers,
+          (id) => stoppedIds.push(id),
+          (id) => removedIds.push(id)
+        )
+      );
+
+      const program = Effect.gen(function* () {
+        const startup = yield* StartupService;
+        return yield* startup.cleanupOrphanedContainers();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(result.stopped).toBe(2); // Only running containers are stopped
+      expect(result.removed).toBe(4); // All containers are removed
+      expect(result.containerIds).toHaveLength(4);
+      expect(stoppedIds).toContain("running-1");
+      expect(stoppedIds).toContain("running-2");
+      expect(stoppedIds).not.toContain("exited-1");
+      expect(stoppedIds).not.toContain("exited-2");
+    });
+
+    it("continues cleanup even if individual operations fail", async () => {
+      const orphanedContainers: ContainerInfo[] = [
+        { id: "container-1", image: "test:latest", state: "running" },
+        { id: "container-2", image: "test:latest", state: "running" },
+      ];
+      const removedIds: string[] = [];
+
+      // Create a mock with custom stop behavior that fails on first call
+      let stopCallCount = 0;
+      const mockDockerWithFailingStop: DockerServiceInterface = {
+        createContainer: (_config: ContainerConfig) =>
+          Effect.succeed({
+            id: crypto.randomUUID(),
+            image: "test-image",
+            state: "created" as const,
+          }),
+        startContainer: (_containerId: string) => Effect.succeed(undefined),
+        stopContainer: (containerId: string, _timeout?: number) => {
+          stopCallCount++;
+          if (stopCallCount === 1) {
+            return Effect.fail({
+              _tag: "DockerContainerError" as const,
+              message: "Stop failed",
+              containerId,
+            }) as Effect.Effect<void, DockerError>;
+          }
+          return Effect.succeed(undefined);
+        },
+        removeContainer: (containerId: string) => {
+          removedIds.push(containerId);
+          return Effect.succeed(undefined);
+        },
+        waitForContainer: (_containerId: string) => Effect.succeed(0),
+        getContainerLogs: (_containerId: string) =>
+          Effect.succeed({ stdout: "", stderr: "" }),
+        inspectContainer: (_containerId: string) =>
+          Effect.succeed({
+            id: "test-id",
+            image: "test-image",
+            state: "exited" as const,
+            exitCode: 0,
+          }),
+        listContainers: (_labelFilter?: Record<string, string>) =>
+          Effect.succeed(orphanedContainers),
+        ping: () => Effect.succeed(true),
+        runContainer: (_config: RunContainerConfig) =>
+          Effect.succeed({
+            containerId: crypto.randomUUID(),
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+          }),
+      };
+
+      const testLayer = createTestLayer(mockDockerWithFailingStop);
+
+      const program = Effect.gen(function* () {
+        const startup = yield* StartupService;
+        return yield* startup.cleanupOrphanedContainers();
+      });
+
+      const result = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      // Should continue with remaining cleanup even though first stop failed
+      // Both containers should still be in the results, both removed
+      expect(result.containerIds).toHaveLength(2);
+      expect(result.removed).toBe(2);
+      // Only second container's stop succeeded
+      expect(result.stopped).toBe(1);
     });
   });
 });

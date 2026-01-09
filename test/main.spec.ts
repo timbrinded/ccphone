@@ -11,7 +11,32 @@ import { Db, DbLive, runMigrations } from "../src/db";
 import { jobs } from "../src/db/schema";
 import { JobRepository, JobRepositoryLive } from "../src/repositories/job";
 import { StartupService, StartupServiceLive } from "../src/services/startup";
+import {
+  DockerService,
+  type DockerServiceInterface,
+} from "../src/services/docker";
 import { JobStatus } from "../src/schemas/job";
+
+/**
+ * Create a mock DockerService that returns no orphaned containers.
+ */
+function createMockDockerService(): DockerServiceInterface {
+  return {
+    createContainer: () =>
+      Effect.succeed({ id: "test-id", image: "test:latest", state: "created" as const }),
+    startContainer: () => Effect.succeed(undefined),
+    stopContainer: () => Effect.succeed(undefined),
+    removeContainer: () => Effect.succeed(undefined),
+    waitForContainer: () => Effect.succeed(0),
+    getContainerLogs: () => Effect.succeed({ stdout: "", stderr: "" }),
+    inspectContainer: () =>
+      Effect.succeed({ id: "test-id", image: "test:latest", state: "exited" as const, exitCode: 0 }),
+    listContainers: () => Effect.succeed([]), // No orphaned containers
+    ping: () => Effect.succeed(true),
+    runContainer: () =>
+      Effect.succeed({ containerId: "test-id", exitCode: 0, stdout: "", stderr: "" }),
+  };
+}
 
 describe("main.ts", () => {
   const TEST_DB_PATH = "./test-main.db";
@@ -44,11 +69,13 @@ describe("main.ts", () => {
 
       // Create test layer with our test config
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
+      const testDockerLayer = Layer.succeed(DockerService, createMockDockerService());
       const testJobRepoLayer = JobRepositoryLive.pipe(
         Layer.provide(testDbLayer)
       );
       const testStartupLayer = StartupServiceLive.pipe(
-        Layer.provide(testJobRepoLayer)
+        Layer.provide(testJobRepoLayer),
+        Layer.provide(testDockerLayer)
       );
 
       const testLayer = Layer.mergeAll(
@@ -81,6 +108,7 @@ describe("main.ts", () => {
         // Verify startup service is accessible
         expect(startup).toBeDefined();
         expect(typeof startup.recoverOrphanedJobs).toBe("function");
+        expect(typeof startup.cleanupOrphanedContainers).toBe("function");
 
         return "success";
       });
@@ -120,11 +148,13 @@ describe("main.ts", () => {
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
+      const testDockerLayer = Layer.succeed(DockerService, createMockDockerService());
       const testJobRepoLayer = JobRepositoryLive.pipe(
         Layer.provide(testDbLayer)
       );
       const testStartupLayer = StartupServiceLive.pipe(
-        Layer.provide(testJobRepoLayer)
+        Layer.provide(testJobRepoLayer),
+        Layer.provide(testDockerLayer)
       );
 
       const testLayer = Layer.mergeAll(
@@ -197,11 +227,13 @@ describe("main.ts", () => {
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
+      const testDockerLayer = Layer.succeed(DockerService, createMockDockerService());
       const testJobRepoLayer = JobRepositoryLive.pipe(
         Layer.provide(testDbLayer)
       );
       const testStartupLayer = StartupServiceLive.pipe(
-        Layer.provide(testJobRepoLayer)
+        Layer.provide(testJobRepoLayer),
+        Layer.provide(testDockerLayer)
       );
 
       const testLayer = Layer.mergeAll(

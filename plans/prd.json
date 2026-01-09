@@ -371,7 +371,7 @@
       "Log cleanup actions for debugging",
       "Test: Create orphaned container with label, restart app, verify container removed"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "reliability",

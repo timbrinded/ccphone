@@ -94,8 +94,11 @@ const RegistryLayer = RunningJobRegistryLive;
 // Webhook service has no dependencies
 const WebhookLayer = WebhookServiceLive;
 
-// Startup service depends on job repository
-const StartupLayer = StartupServiceLive.pipe(Layer.provide(JobRepoLayer));
+// Startup service depends on job repository and docker service
+const StartupLayer = StartupServiceLive.pipe(
+  Layer.provide(JobRepoLayer),
+  Layer.provide(DockerLayer)
+);
 
 // Shutdown service depends on running job registry
 const ShutdownLayer = ShutdownServiceLive.pipe(Layer.provide(RegistryLayer));
@@ -156,6 +159,20 @@ const runStartupTasks = Effect.gen(function* () {
     console.log(`[Startup] Recovered ${recoveredCount} orphaned job(s)`);
   } else {
     console.log("[Startup] No orphaned jobs found");
+  }
+
+  // Clean up orphaned Docker containers from previous crash
+  console.log("[Startup] Checking for orphaned containers...");
+  const containerCleanup = yield* startup.cleanupOrphanedContainers();
+  if (containerCleanup.removed > 0) {
+    console.log(
+      `[Startup] Cleaned up ${containerCleanup.removed} orphaned container(s)` +
+        (containerCleanup.stopped > 0
+          ? ` (${containerCleanup.stopped} were running)`
+          : "")
+    );
+  } else {
+    console.log("[Startup] No orphaned containers found");
   }
 
   console.log("[Startup] Initialization complete\n");

@@ -1738,3 +1738,55 @@ The PRD mentioned OOM (out of memory) testing, but reliably triggering OOM in a 
 - Both `dbHealthCheck` and `dockerHealthCheck` use the same retry policy (3 attempts, exponential backoff)
 - The ComponentHealth type is consistent across both checks - suitable for building a unified /health endpoint
 - Mock DockerService in tests using `createMockDockerService(pingResult, pingError?)` helper
+
+---
+
+## 2026-01-09 - Container Cleanup on Crash/Restart
+
+### Feature: Implement container cleanup on crash/restart
+
+**Files modified:**
+- `src/services/startup.ts` - Added `cleanupOrphanedContainers` method to StartupService interface and implementation
+- `src/main.ts` - Added DockerService to StartupLayer dependencies and container cleanup call in runStartupTasks
+- `test/services/startup.spec.ts` - Added 5 new tests for container cleanup, updated existing tests to provide DockerService layer
+- `test/main.spec.ts` - Added DockerService mock to all test layers using StartupService
+
+**New type added:**
+- `ContainerCleanupResult` - Result of cleanup operation with `stopped`, `removed`, and `containerIds` fields
+
+**Implementation details:**
+- `cleanupOrphanedContainers()` method on StartupService:
+  1. Lists all containers with `ccphone.managed=true` label using `DockerService.listContainers()`
+  2. Iterates through found containers
+  3. Stops running containers with 5-second timeout
+  4. Force removes all containers (handles any state)
+  5. Logs each cleanup action with container ID (first 12 chars) and state
+  6. Returns counts of stopped and removed containers
+- Error handling: Individual container operations can fail without aborting the cleanup loop
+- StartupServiceLive now depends on both `JobRepository` and `DockerService`
+- Called in `runStartupTasks` after orphaned job recovery, before HTTP server starts
+
+**Design decisions:**
+- Uses Effect.map/catchAll pattern to track success/failure of each operation
+- Continues cleanup even if individual stop/remove operations fail
+- Logs cleanup actions for debugging/observability
+- Returns detailed stats for startup logging
+
+**Tests verify:**
+1. Returns empty result when no containers exist
+2. Removes exited containers without attempting to stop them
+3. Stops running containers before removing them
+4. Handles mix of running and exited containers correctly
+5. Continues cleanup even if individual operations fail (error resilience)
+
+**Next steps:**
+- Add error recovery for Docker API failures (reliability)
+- Configure structured JSON logging with request correlation (observability)
+- Create GET /health endpoint with component status (observability)
+
+**Notes for next developer:**
+- StartupService now depends on BOTH JobRepository and DockerService - compose layers appropriately
+- The `cleanupOrphanedContainers()` method is fire-and-forget safe - it never throws, errors are caught
+- Container cleanup runs AFTER orphaned job recovery in the startup sequence
+- Use `createMockDockerService(containersToReturn, onStop?, onRemove?)` helper in tests
+- The method returns counts even if some operations failed - check `containerIds.length` vs `removed` to detect partial failures
