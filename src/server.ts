@@ -30,6 +30,8 @@ import {
 import { HealthService, HealthServiceLive } from "./services/health";
 import { jobsRouter } from "./routes/jobs";
 import { healthRouter } from "./routes/health";
+import { metricsRouter } from "./routes/metrics";
+import { MetricsService, MetricsServiceLive } from "./services/metrics";
 
 
 /**
@@ -140,7 +142,8 @@ const createCorsMiddleware = (corsOrigins: string) => {
  */
 const appRouter = HttpRouter.empty.pipe(
   HttpRouter.mount("/", jobsRouter),
-  HttpRouter.mount("/", healthRouter)
+  HttpRouter.mount("/", healthRouter),
+  HttpRouter.mount("/", metricsRouter)
 );
 
 /**
@@ -191,6 +194,9 @@ const HealthLayer = HealthServiceLive.pipe(
   Layer.provide(DockerLayer)
 );
 
+// Metrics service - no dependencies
+const MetricsLayer = MetricsServiceLive;
+
 /**
  * All services needed by the HTTP handlers
  */
@@ -202,7 +208,8 @@ const ServicesLayer = Layer.mergeAll(
   DockerLayer,
   RegistryLayer,
   ShutdownLayer,
-  HealthLayer
+  HealthLayer,
+  MetricsLayer
 );
 
 /**

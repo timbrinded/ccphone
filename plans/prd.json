@@ -419,7 +419,7 @@
       "Test: Submit and complete job, verify counter incremented",
       "Test: Verify metrics in Prometheus text format"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "observability",
