@@ -2145,3 +2145,80 @@ ccphone_job_duration_seconds_bucket{le="5"} 8
 - Call `observeJobDuration(seconds)` when job completes (calculate from startedAt/completedAt)
 - The /metrics endpoint fetches queue depth live from JobRepository
 - Integration with JobProcessor: Add metric calls in `executeJob` completion handlers
+
+---
+
+## 2026-01-09 - Request/Response Logging Middleware
+
+### Feature: Add request/response logging middleware
+
+**Files created:**
+- `src/middleware/request-logger.ts` - Request logging middleware with configurable options
+- `test/middleware/request-logger.spec.ts` - Comprehensive test suite (23 tests)
+
+**Files modified:**
+- `src/middleware/index.ts` - Added exports for request logger middleware and types
+
+**Implementation details:**
+- `createRequestLoggerMiddleware(config?)` - Factory function for creating customized logging middleware
+- `requestLoggerMiddleware` - Pre-configured middleware with default settings
+- `requestLoggerMiddlewareWithExclusions` - Pre-configured to exclude `/health` and `/metrics` paths
+- `filterSensitiveHeaders(headers)` - Utility to remove sensitive headers from log output
+- `SENSITIVE_HEADERS` - List of headers to exclude: authorization, cookie, x-api-key, api-key, x-auth-token, set-cookie
+
+**Log entry fields:**
+- `method`: HTTP method (GET, POST, etc.)
+- `path`: Request path
+- `status_code`: Response status code
+- `duration_ms`: Request duration in milliseconds
+- `correlation_id`: Request correlation ID (from header or generated)
+- `query`: Query string (optional, configurable)
+- `user_agent`: User agent header (optional)
+- `content_length`: Request content length (optional)
+
+**Configuration options:**
+- `logHeaders`: Whether to log request headers (default: false)
+- `logQuery`: Whether to log query parameters (default: true)
+- `excludePaths`: Paths to exclude from logging (default: [])
+
+**Design decisions:**
+- Uses `Effect.annotateLogs` for structured JSON logging via existing JsonLogger
+- Correlation ID is extracted from `X-Correlation-ID` header or generated if missing
+- Adds correlation ID to response headers for client-side tracing
+- Error responses are logged separately with `http_request_error` type annotation
+- Sensitive headers are never logged for security (Authorization, Cookie, etc.)
+
+**Tests verify:**
+1. SENSITIVE_HEADERS includes authorization, cookie, and API key headers
+2. filterSensitiveHeaders removes authorization header
+3. filterSensitiveHeaders removes cookie header
+4. filterSensitiveHeaders removes multiple sensitive headers at once
+5. filterSensitiveHeaders handles lowercase header names
+6. filterSensitiveHeaders preserves non-sensitive headers
+7. REQUEST_LOGGER_DEFAULTS has correct default values
+8. Middleware returns a function
+9. Middleware accepts configuration options
+10. Middleware can be applied to a router
+11. Logs include http_request type annotation
+12. Logs do not include sensitive Authorization header data
+13. correlation_id is included in log entry (at top level)
+14. duration_ms is included in log entry
+15. status_code is included for successful responses
+16. status_code is included for error responses
+17. Logs include path for different endpoints
+18. Logs include method for different HTTP methods
+19. RequestLogEntry type has required fields
+20. RequestLogEntry type accepts optional fields
+
+**Next steps:**
+- Log Docker container lifecycle events (observability)
+- Create Dockerfile for Claude Code execution environment (functional)
+- Create docker-compose.yml for local development (functional)
+
+**Notes for next developer:**
+- Use `createRequestLoggerMiddleware({ excludePaths: ["/health", "/metrics"] })` for production
+- The middleware automatically adds `X-Correlation-ID` response header for client tracing
+- Integrates with existing JsonLogger - all logs are structured JSON
+- Import from `src/middleware` which re-exports all middleware components
+- The `type: "http_request"` annotation allows filtering logs for HTTP-specific queries
+- To add logging to server.ts, apply middleware: `pipe(appRouter, createRequestLoggerMiddleware())`

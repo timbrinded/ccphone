@@ -27,3 +27,14 @@ export {
   ShutdownError,
   type ShutdownMiddlewareInterface,
 } from "./shutdown";
+
+export {
+  createRequestLoggerMiddleware,
+  requestLoggerMiddleware,
+  requestLoggerMiddlewareWithExclusions,
+  filterSensitiveHeaders,
+  SENSITIVE_HEADERS,
+  REQUEST_LOGGER_DEFAULTS,
+  type RequestLogEntry,
+  type RequestLoggerConfig,
+} from "./request-logger";

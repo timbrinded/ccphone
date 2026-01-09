@@ -431,7 +431,7 @@
       "Test: Make request, verify log entry with all fields",
       "Test: Verify Authorization header not logged"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "observability",
