@@ -1,0 +1,35 @@
+## 2026-01-09 - AppConfig Service Implementation
+
+### Feature: Define AppConfig service using Effect.Config
+
+**Files created:**
+- `src/config.ts` - AppConfig service with Effect.Config for environment variables
+- `test/config.spec.ts` - Test suite for configuration loading
+
+**Dependencies added:**
+- effect@3.19.14
+- @effect/schema@0.75.5
+- @effect/platform@0.94.1
+
+**Implementation details:**
+- `DB_PATH` is required (no default) - will fail with ConfigError if not set
+- `MAX_CONCURRENCY` defaults to 5
+- `JOB_TIMEOUT_SECONDS` defaults to 300 (5 minutes)
+- `API_KEY_HASH_ROUNDS` defaults to 3
+- AppConfig is a Context.Tag for dependency injection
+- AppConfigLive is the Layer that loads from environment
+
+**Tests verify:**
+1. Missing DB_PATH raises ConfigError
+2. Valid DB_PATH loads configuration successfully with defaults
+3. All config values can be overridden via environment variables
+
+**Next steps:**
+- ApiKey branded type and validation schema (security)
+- Job schema definition (functional)
+- Database schema setup (requires both above)
+
+**Notes for next developer:**
+- Use `Effect.provide(AppConfigLive)` to inject the config layer
+- All other services should depend on AppConfig via `yield* AppConfig` in generators
+- Consider adding PORT and CORS_ORIGINS to AppConfig for HTTP server setup

@@ -8,7 +8,7 @@
       "Run application without DB_PATH env var, verify ConfigError is raised",
       "Run application with DB_PATH=./test.db, verify config loads successfully"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",
