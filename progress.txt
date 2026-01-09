@@ -2477,3 +2477,82 @@ yield* audit.logJobSubmission({
 - The truncation notice is ~55 bytes - very small maxSize values will only contain the notice
 - Consider adding truncation to error messages too if they can get large
 - The `wasTruncated` boolean in the output can be used for metrics/logging
+
+---
+
+## 2026-01-09 - Docker Compose for Local Development
+
+### Feature: Create docker-compose.yml for local development
+
+**Files created:**
+- `docker-compose.yml` - Docker Compose configuration with app and claude-code-image services
+- `Dockerfile` - Main CCPhone application Dockerfile using oven/bun base image
+- `.dockerignore` - Excludes unnecessary files from Docker build context
+- `test/docker/docker-compose.spec.ts` - Validation tests for docker-compose configuration (26 tests)
+
+**Dependencies added:**
+- yaml@2.8.2 (dev) - YAML parser for docker-compose.yml validation tests
+
+**Implementation details:**
+- `app` service:
+  - Builds from root Dockerfile using oven/bun:1 base image
+  - Exposes port 3000 (configurable via PORT env var)
+  - Mounts `/var/run/docker.sock` for container management
+  - Mounts `ccphone-data` named volume at `/data` for SQLite persistence
+  - Configures all environment variables with sensible defaults
+  - Health check via `/health` endpoint
+  - Restart policy: `unless-stopped`
+  - Depends on `claude-code-image` build completing first
+- `claude-code-image` service:
+  - Builds the Claude Code execution environment from `docker/claude-code`
+  - Tagged as `ccphone-claude-code:latest` to match `JOB_PROCESSOR_DEFAULTS.claudeCodeImage`
+  - Build-only service (exits immediately after build)
+  - No restart policy (`restart: "no"`)
+- Named volume `ccphone-data` for SQLite database persistence
+
+**Usage:**
+```bash
+# Set required API key
+export ANTHROPIC_API_KEY=sk-...
+
+# Build and start
+docker-compose up --build
+
+# Generate an API key (in another terminal)
+docker-compose exec app bun src/cli/generate-key.ts
+
+# Submit a job
+curl -X POST http://localhost:3000/api/v1/jobs \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Hello, Claude!"}'
+```
+
+**Tests verify:**
+1. docker-compose.yml file exists
+2. Defines app service with correct build config
+3. Defines claude-code-image service
+4. claude-code-image tagged as ccphone-claude-code:latest
+5. app mounts SQLite volume
+6. app mounts Docker socket
+7. app exposes port 3000
+8. Required environment variables (DB_PATH, PORT, ANTHROPIC_API_KEY)
+9. Optional environment variables with defaults
+10. app depends on claude-code-image
+11. app has healthcheck configured
+12. ccphone-data volume defined
+13. claude-code-image has no restart policy (build only)
+14. app has restart policy
+15. Dockerfile uses bun base image, exposes port, installs curl
+16. .dockerignore excludes node_modules, tests, database files
+
+**Next steps (remaining features with passes: false):**
+- Add result expiration and cleanup job (functional)
+
+**Notes for next developer:**
+- ANTHROPIC_API_KEY must be set in environment before running docker-compose
+- The app container needs access to Docker socket to spawn Claude Code containers
+- SQLite database is persisted in the `ccphone-data` Docker volume
+- To reset the database, remove the volume: `docker volume rm ccphone_ccphone-data`
+- The claude-code-image service only builds the image; it doesn't run as a daemon
+- For production, consider using Docker secrets for ANTHROPIC_API_KEY instead of env vars

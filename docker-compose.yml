@@ -1,0 +1,64 @@
+# CCPhone Docker Compose Configuration
+# Local development setup for running the full CCPhone stack
+#
+# Usage:
+#   docker-compose up              # Start the application
+#   docker-compose up --build      # Rebuild and start
+#   docker-compose build           # Build all images
+#   docker-compose down            # Stop and remove containers
+#
+# Prerequisites:
+#   - ANTHROPIC_API_KEY environment variable must be set
+#   - Docker daemon must be running
+
+services:
+  # Main CCPhone application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - DB_PATH=/data/ccphone.db
+      - PORT=3000
+      - MAX_CONCURRENCY=${MAX_CONCURRENCY:-5}
+      - JOB_TIMEOUT_SECONDS=${JOB_TIMEOUT_SECONDS:-300}
+      - API_KEY_HASH_ROUNDS=${API_KEY_HASH_ROUNDS:-3}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - MAX_QUEUE_DEPTH=${MAX_QUEUE_DEPTH:-1000}
+      - MAX_RESULT_SIZE=${MAX_RESULT_SIZE:-10485760}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    volumes:
+      # Persist SQLite database across restarts
+      - ccphone-data:/data
+      # Mount Docker socket for container management
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      claude-code-image:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Claude Code execution environment image (build only)
+  # This service builds the image used by the app to run jobs
+  # It does not run as a long-lived container
+  claude-code-image:
+    build:
+      context: ./docker/claude-code
+      dockerfile: Dockerfile
+    image: ccphone-claude-code:latest
+    # This service only builds the image, it doesn't run
+    # Using a minimal command that exits immediately
+    command: ["echo", "Image built successfully"]
+    restart: "no"
+
+volumes:
+  # Named volume for SQLite database persistence
+  ccphone-data:
+    driver: local

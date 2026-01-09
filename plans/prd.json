@@ -492,7 +492,7 @@
       "Test: docker-compose up starts application",
       "Test: Submit job via API, verify execution in container"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

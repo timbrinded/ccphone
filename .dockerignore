@@ -1,0 +1,39 @@
+# Dependencies (will be installed in container)
+node_modules
+
+# Database files (should use volume mount)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Test files
+test/
+*.spec.ts
+*.test.ts
+
+# Development files
+.git
+.gitignore
+.env
+.env.*
+*.md
+!README.md
+
+# IDE/Editor
+.vscode
+.idea
+*.swp
+*.swo
+
+# Build artifacts
+dist/
+build/
+*.tsbuildinfo
+
+# Docker compose (not needed in image)
+docker-compose*.yml
+
+# Plans and progress tracking
+plans/
+progress.txt
