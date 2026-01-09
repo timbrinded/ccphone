@@ -27,10 +27,14 @@ import {
 
 // Services
 import {
+  ConcurrencySemaphore,
+  ConcurrencySemaphoreLive,
   CryptoService,
   CryptoServiceLive,
   DockerService,
   DockerServiceLive,
+  JobProcessor,
+  JobProcessorLive,
   RateLimiter,
   RateLimiterLive,
   RunningJobRegistry,
@@ -103,6 +107,19 @@ const StartupLayer = StartupServiceLive.pipe(
 // Shutdown service depends on running job registry
 const ShutdownLayer = ShutdownServiceLive.pipe(Layer.provide(RegistryLayer));
 
+// Concurrency semaphore depends on config
+const SemaphoreLayer = ConcurrencySemaphoreLive.pipe(Layer.provide(ConfigLayer));
+
+// Job processor depends on config, job repo, semaphore, docker, registry, webhook
+const JobProcessorLayer = JobProcessorLive.pipe(
+  Layer.provide(ConfigLayer),
+  Layer.provide(JobRepoLayer),
+  Layer.provide(SemaphoreLayer),
+  Layer.provide(DockerLayer),
+  Layer.provide(RegistryLayer),
+  Layer.provide(WebhookLayer)
+);
+
 /**
  * Layer 5: Middleware
  * Auth middleware depends on repositories and crypto
@@ -128,6 +145,8 @@ const AppLayer = Layer.mergeAll(
   DockerLayer,
   RegistryLayer,
   WebhookLayer,
+  SemaphoreLayer,
+  JobProcessorLayer,
   StartupLayer,
   ShutdownLayer,
   AuthLayer,
@@ -189,6 +208,7 @@ const mainProgram = Effect.gen(function* () {
   // Get config and services
   const config = yield* AppConfig;
   const shutdownService = yield* ShutdownService;
+  const jobProcessor = yield* JobProcessor;
 
   // Start HTTP server
   console.log(`[Server] Starting on http://localhost:${config.port}`);
@@ -204,10 +224,16 @@ const mainProgram = Effect.gen(function* () {
     }))
   );
 
+  // Start the job processor to poll and execute queued jobs
+  console.log("[JobProcessor] Starting...");
+  const jobProcessorFiber = yield* jobProcessor.start();
+
   // Register signal handlers and wait for shutdown
   yield* shutdownService.registerSignalHandlers();
 
-  // After shutdown completes, interrupt the server fiber
+  // After shutdown completes, stop job processor and server
+  console.log("[JobProcessor] Stopping...");
+  yield* jobProcessor.stop(jobProcessorFiber);
   yield* Fiber.interrupt(serverFiber);
 });
 
