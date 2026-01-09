@@ -210,3 +210,54 @@
 - The `findByHash` method is designed for authentication - it only returns active keys
 - For audit purposes, deactivated keys remain in the database (soft delete pattern)
 - When testing, use `Effect.provide(testLayer)` where testLayer provides both Db and ApiKeyRepository
+
+---
+
+## 2026-01-09 - API Key Authentication Middleware
+
+### Feature: Build API key authentication middleware for HTTP requests
+
+**Files created:**
+- `src/middleware/auth.ts` - AuthMiddleware service with Bearer token extraction and verification
+- `src/middleware/index.ts` - Module re-exports
+- `test/middleware/auth.spec.ts` - Test suite for authentication middleware
+
+**Files modified:**
+- `src/repositories/api-key.ts` - Added `findAllActive()` method to support iterating all keys during auth
+
+**Implementation details:**
+- `AuthMiddleware` is a Context.Tag for dependency injection
+- `AuthMiddlewareLive` provides the implementation
+- `AuthContext` is a Context.Tag that holds the authenticated `ApiKeyRecord` for downstream handlers
+- Authentication flow:
+  1. Extract Bearer token from `Authorization` header
+  2. Validate token format using `ApiKeySchema` (32+ chars, alphanumeric)
+  3. Iterate all active key hashes and verify against each using Argon2
+  4. On success, update `lastUsedAt` timestamp (fire-and-forget)
+  5. Return `ApiKeyContext` with the matched record
+- Error types with codes: `MISSING_HEADER`, `INVALID_FORMAT`, `INVALID_KEY`
+- Deactivated keys are excluded from verification (via `findAllActive()`)
+
+**Why iterate all keys?**
+Argon2 hashes include random salts, so you cannot hash the input key and do a direct lookup. Instead, you must verify against each stored hash. This is O(n) but necessary for proper security. For production scale, consider caching or sharding.
+
+**Tests verify:**
+1. Request without Authorization header returns AuthError with code `MISSING_HEADER`
+2. Request with invalid Bearer token format returns AuthError with code `INVALID_FORMAT`
+3. Request with non-existent key returns AuthError with code `INVALID_KEY`
+4. Request with too-short key (format validation) returns AuthError with code `INVALID_KEY`
+5. Request with valid Bearer token attaches ApiKeyContext with correct record
+6. Successful auth updates `lastUsedAt` timestamp
+7. Deactivated keys return AuthError (not authenticated)
+
+**Next steps:**
+- Implement token bucket rate limiting per API key (security)
+- Add rate limit middleware that returns 429 with Retry-After header (security)
+- Define Job schema with branded types (functional)
+
+**Notes for next developer:**
+- AuthMiddleware depends on ApiKeyRepository and CryptoService - compose layers appropriately
+- Use `yield* AuthMiddleware` in Effect generators, then call `auth.authenticate(headerValue)`
+- The `AuthContext` tag is provided separately - HTTP handlers should `yield* AuthContext` to get the authenticated key
+- When testing, provide all required layers: Db, ApiKeyRepository, CryptoService, AppConfig
+- The middleware handles `null`/`undefined` headers gracefully (returns MISSING_HEADER error)

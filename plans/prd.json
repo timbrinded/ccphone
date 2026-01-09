@@ -71,7 +71,7 @@
       "Test: Request with invalid Bearer token returns 401 Unauthorized",
       "Test: Request with valid Bearer token attaches context and continues"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "security",

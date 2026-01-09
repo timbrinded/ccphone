@@ -58,6 +58,15 @@ export interface ApiKeyRepositoryInterface {
   readonly deactivate: (
     id: string
   ) => Effect.Effect<void, ApiKeyRepositoryError>;
+
+  /**
+   * Find all active API key records.
+   * Used during authentication to iterate and verify against each hash.
+   */
+  readonly findAllActive: () => Effect.Effect<
+    readonly ApiKeyRecord[],
+    ApiKeyRepositoryError
+  >;
 }
 
 /**
@@ -165,6 +174,22 @@ export const ApiKeyRepositoryLive = Layer.effect(
           catch: (error) =>
             new ApiKeyRepositoryError(
               "Failed to deactivate API key",
+              error
+            ),
+        }),
+
+      findAllActive: () =>
+        Effect.tryPromise({
+          try: async () => {
+            const results = await db
+              .select()
+              .from(apiKeys)
+              .where(eq(apiKeys.isActive, true));
+            return results;
+          },
+          catch: (error) =>
+            new ApiKeyRepositoryError(
+              "Failed to find all active API keys",
               error
             ),
         }),
