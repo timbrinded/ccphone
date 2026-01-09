@@ -54,6 +54,7 @@ describe("AuthMiddleware", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Compose layers: AuthMiddleware needs ApiKeyRepository and CryptoService
@@ -240,6 +241,7 @@ describe("AuthMiddleware", () => {
         port: 3000,
         corsOrigins: "*",
         maxQueueDepth: 1000,
+        maxResultSize: 10 * 1024 * 1024,
       });
       const cryptoLayer = CryptoServiceLive.pipe(Layer.provide(TestConfigLayer));
 

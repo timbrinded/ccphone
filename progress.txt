@@ -2415,3 +2415,65 @@ yield* audit.logJobSubmission({
 - To integrate with routes/handlers, call the appropriate audit method after the operation succeeds
 - The `type: "audit"` annotation can be used to filter logs: `jq 'select(.annotations.type == "audit")'`
 - Consider adding audit logging calls to `src/routes/jobs.ts` and `src/cli/generate-key.ts` for full integration
+
+---
+
+## 2026-01-09 - Job Result Size Limits and Truncation
+
+### Feature: Add job result size limits and truncation
+
+**Files created:**
+- `src/services/result-truncation.ts` - Pure utility function for result truncation with UTF-8 safety
+- `test/services/result-truncation.spec.ts` - Comprehensive test suite (17 tests)
+
+**Files modified:**
+- `src/config.ts` - Added `MAX_RESULT_SIZE` config option (default 10MB)
+- `src/services/index.ts` - Added export for result-truncation module
+- `src/services/job-processor.ts` - Integrated truncation when storing job results
+- `test/config.spec.ts` - Added test for maxResultSize default value
+- Multiple test files - Added `maxResultSize` to test config objects
+
+**Implementation details:**
+- `MAX_RESULT_SIZE` is configurable via environment variable (default 10MB = 10,485,760 bytes)
+- `truncateResult(result, maxSize)` is a pure function that:
+  - Returns result unchanged if within size limit
+  - Truncates at valid UTF-8 character boundaries (no broken multi-byte sequences)
+  - Appends a truncation notice: `"\n\n[TRUNCATED: Result exceeded maximum size limit]"`
+  - Returns `TruncateResultOutput` with: `result`, `wasTruncated`, `originalSize`, `finalSize`
+- JobProcessor calls `truncateResult` before `jobRepo.setResult()` when job succeeds
+- Logs a warning when truncation occurs with original and final sizes
+
+**Design decisions:**
+- Pure function approach (not an Effect service) - no dependencies, easily testable
+- Truncation happens at the JobProcessor level, not in the repository
+- UTF-8 safe: uses `TextEncoder`/`TextDecoder` to handle multi-byte characters
+- Removes trailing replacement characters (`\uFFFD`) that may appear when cutting mid-sequence
+- Truncation notice is included in the size limit calculation
+
+**Tests verify:**
+1. Result unchanged when within limit
+2. Result unchanged when exactly at limit
+3. Truncates result when exceeding limit
+4. Truncation notice is added
+5. Empty string handled correctly
+6. 5MB result within 10MB limit stored fully
+7. 15MB result truncated to 10MB with notice
+8. UTF-8 multi-byte characters (emojis) handled correctly
+9. Chinese characters handled correctly
+10. Default max size is used when not specified
+11. Newlines preserved in non-truncated output
+12. Very small max size handled gracefully
+13. Max size smaller than truncation notice handled
+14. Accurate byte count for multi-byte strings
+
+**Next steps (remaining features with passes: false):**
+- Create docker-compose.yml for local development (functional)
+- Add result expiration and cleanup job (functional)
+
+**Notes for next developer:**
+- Import `truncateResult` from `src/services` or `src/services/result-truncation`
+- The function is pure and synchronous - easy to use anywhere
+- Override default via `MAX_RESULT_SIZE` environment variable (in bytes)
+- The truncation notice is ~55 bytes - very small maxSize values will only contain the notice
+- Consider adding truncation to error messages too if they can get large
+- The `wasTruncated` boolean in the output can be used for metrics/logging

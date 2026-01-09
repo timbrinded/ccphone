@@ -62,6 +62,7 @@ describe("JobProcessor", () => {
     port: 3000,
     corsOrigins: "*",
     maxQueueDepth: 1000,
+    maxResultSize: 10 * 1024 * 1024,
   };
 
   // Tracking for mock docker service

@@ -529,7 +529,7 @@
       "Test: Job produces 5MB output, verify full result stored",
       "Test: Job produces 15MB output, verify truncated to 10MB with notice"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

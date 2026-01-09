@@ -23,6 +23,9 @@ const CORS_ORIGINS = Config.string("CORS_ORIGINS").pipe(
 const MAX_QUEUE_DEPTH = Config.integer("MAX_QUEUE_DEPTH").pipe(
   Config.withDefault(1000)
 );
+const MAX_RESULT_SIZE = Config.integer("MAX_RESULT_SIZE").pipe(
+  Config.withDefault(10 * 1024 * 1024) // 10MB default
+);
 
 // Combined configuration
 const appConfigSchema = Config.all({
@@ -33,6 +36,7 @@ const appConfigSchema = Config.all({
   port: PORT,
   corsOrigins: CORS_ORIGINS,
   maxQueueDepth: MAX_QUEUE_DEPTH,
+  maxResultSize: MAX_RESULT_SIZE,
 });
 
 // Type for the configuration
@@ -44,6 +48,7 @@ export type AppConfigShape = {
   readonly port: number;
   readonly corsOrigins: string;
   readonly maxQueueDepth: number;
+  readonly maxResultSize: number;
 };
 
 // Service tag for dependency injection

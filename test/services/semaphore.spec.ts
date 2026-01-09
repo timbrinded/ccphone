@@ -17,6 +17,7 @@ describe("ConcurrencySemaphore", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     };
 
     const TestConfigLayer = Layer.succeed(AppConfig, testConfig);

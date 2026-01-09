@@ -7,6 +7,7 @@ export * from "./job-processor";
 export * from "./logger";
 export * from "./metrics";
 export * from "./rate-limiter";
+export * from "./result-truncation";
 export * from "./running-job-registry";
 export * from "./semaphore";
 export * from "./shutdown";

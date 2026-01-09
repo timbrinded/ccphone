@@ -65,6 +65,7 @@ describe("main.ts", () => {
         port: 3000,
         corsOrigins: "*",
         maxQueueDepth: 1000,
+        maxResultSize: 10 * 1024 * 1024,
       });
 
       // Create test layer with our test config
@@ -145,6 +146,7 @@ describe("main.ts", () => {
         port: 3001,
         corsOrigins: "*",
         maxQueueDepth: 1000,
+        maxResultSize: 10 * 1024 * 1024,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
@@ -224,6 +226,7 @@ describe("main.ts", () => {
         port: 3002,
         corsOrigins: "*",
         maxQueueDepth: 1000,
+        maxResultSize: 10 * 1024 * 1024,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));

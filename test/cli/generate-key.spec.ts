@@ -42,6 +42,7 @@ describe("API Key Generation CLI", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     const repoLayer = ApiKeyRepositoryLive.pipe(Layer.provide(TestDbLayer));

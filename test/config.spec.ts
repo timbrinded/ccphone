@@ -49,6 +49,7 @@ describe("AppConfig", () => {
       expect(result.apiKeyHashRounds).toBe(3);
       expect(result.port).toBe(3000);
       expect(result.corsOrigins).toBe("*");
+      expect(result.maxResultSize).toBe(10 * 1024 * 1024); // 10MB default
     } finally {
       // Restore environment
       if (originalDbPath !== undefined) {

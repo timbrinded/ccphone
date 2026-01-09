@@ -98,6 +98,7 @@ describe("POST /api/v1/jobs", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers
@@ -398,6 +399,7 @@ describe("GET /api/v1/jobs/:id", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers
@@ -722,6 +724,7 @@ describe("GET /api/v1/jobs/:id/result", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers
@@ -1133,6 +1136,7 @@ describe("GET /api/v1/jobs", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers
@@ -1584,6 +1588,7 @@ describe("DELETE /api/v1/jobs/:id", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: 1000,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers
@@ -2026,6 +2031,7 @@ describe("Queue depth and backpressure", () => {
       port: 3000,
       corsOrigins: "*",
       maxQueueDepth: MAX_QUEUE_DEPTH_FOR_TEST,
+      maxResultSize: 10 * 1024 * 1024,
     });
 
     // Build all layers

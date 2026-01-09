@@ -8,6 +8,7 @@ import { DockerService, type DockerError } from "./docker";
 import { RunningJobRegistry } from "./running-job-registry";
 import { WebhookService } from "./webhook";
 import { buildClaudeCommand } from "./claude-command";
+import { truncateResult } from "./result-truncation";
 
 /**
  * Error types for JobProcessor operations
@@ -183,8 +184,16 @@ export const JobProcessorLive = Layer.effect(
 
         // Handle job result based on exit code
         if (exitCode === 0) {
-          // Success - store the output as result
-          const result = logs.stdout || "No output";
+          // Success - store the output as result (with truncation if needed)
+          const rawResult = logs.stdout || "No output";
+          const { result, wasTruncated } = truncateResult(rawResult, config.maxResultSize);
+
+          if (wasTruncated) {
+            yield* Effect.log(
+              `[JobProcessor] Job ${job.id} result truncated from ${rawResult.length} to ${result.length} bytes`
+            );
+          }
+
           yield* jobRepo.setResult(job.id, result).pipe(
             Effect.catchTag("JobRepositoryError", (e) =>
               Effect.fail(new JobProcessorError(e.message, job.id, e))
