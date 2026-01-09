@@ -26,6 +26,9 @@ const MAX_QUEUE_DEPTH = Config.integer("MAX_QUEUE_DEPTH").pipe(
 const MAX_RESULT_SIZE = Config.integer("MAX_RESULT_SIZE").pipe(
   Config.withDefault(10 * 1024 * 1024) // 10MB default
 );
+const RESULT_RETENTION_DAYS = Config.integer("RESULT_RETENTION_DAYS").pipe(
+  Config.withDefault(7)
+);
 
 // Combined configuration
 const appConfigSchema = Config.all({
@@ -37,6 +40,7 @@ const appConfigSchema = Config.all({
   corsOrigins: CORS_ORIGINS,
   maxQueueDepth: MAX_QUEUE_DEPTH,
   maxResultSize: MAX_RESULT_SIZE,
+  resultRetentionDays: RESULT_RETENTION_DAYS,
 });
 
 // Type for the configuration
@@ -49,6 +53,7 @@ export type AppConfigShape = {
   readonly corsOrigins: string;
   readonly maxQueueDepth: number;
   readonly maxResultSize: number;
+  readonly resultRetentionDays: number;
 };
 
 // Service tag for dependency injection

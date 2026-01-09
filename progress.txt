@@ -2556,3 +2556,70 @@ curl -X POST http://localhost:3000/api/v1/jobs \
 - To reset the database, remove the volume: `docker volume rm ccphone_ccphone-data`
 - The claude-code-image service only builds the image; it doesn't run as a daemon
 - For production, consider using Docker secrets for ANTHROPIC_API_KEY instead of env vars
+
+---
+
+## 2026-01-09 - Result Expiration and Cleanup Job
+
+### Feature: Add result expiration and cleanup job
+
+**Files created:**
+- `src/services/result-cleanup.ts` - ResultCleanupService Effect.Service with scheduled cleanup
+- `test/services/result-cleanup.spec.ts` - Comprehensive test suite (11 tests)
+
+**Files modified:**
+- `src/config.ts` - Added `RESULT_RETENTION_DAYS` config option (default 7 days)
+- `src/repositories/job.ts` - Added `clearExpiredResults(cutoffTimestamp)` method
+- `src/services/index.ts` - Added export for result-cleanup module
+- `test/config.spec.ts` - Added test for resultRetentionDays default
+- `test/repositories/job.spec.ts` - Added 4 tests for clearExpiredResults method
+- Multiple test files - Added `resultRetentionDays: 7` to test config objects
+
+**Implementation details:**
+- `RESULT_RETENTION_DAYS` defaults to 7 days, configurable via environment variable
+- `clearExpiredResults(cutoffTimestamp)` clears results for jobs with `completedAt <= cutoffTimestamp` and non-null result
+- `ResultCleanupService` provides:
+  - `runCleanup()` - Executes a single cleanup pass, returns count of cleared results
+  - `start()` - Starts scheduled cleanup job running daily (every 24 hours), returns Fiber for lifecycle management
+- `calculateCutoffTimestamp(retentionDays)` - Pure function to calculate cutoff timestamp
+- Uses Effect.schedule with Schedule.spaced for daily cleanup interval
+- Cleanup is fire-and-forget - errors are logged but don't fail the scheduler
+- Only clears the `result` field (sets to null), preserves all other job metadata
+
+**Design decisions:**
+- Scheduled cleanup uses Effect's fiber model - start() returns a Fiber that can be interrupted
+- Cleanup targets `result` field only (not the entire job record) to preserve audit history
+- Uses `lte` (less than or equal) for timestamp comparison to include jobs at exact cutoff time
+- Cleanup runs in background without blocking application startup
+- Default 24-hour interval is hardcoded but could be made configurable if needed
+
+**Tests verify:**
+1. RESULT_CLEANUP_DEFAULTS has correct cleanup interval (24 hours)
+2. RESULT_CLEANUP_DEFAULTS has correct milliseconds per day constant
+3. calculateCutoffTimestamp calculates correctly based on retention days
+4. calculateCutoffTimestamp returns current time for 0 retention days
+5. runCleanup clears results for jobs older than retention period (10 days old)
+6. runCleanup does not clear results for jobs within retention period (3 days old)
+7. runCleanup returns correct result structure (clearedCount, cutoffTimestamp, runAt)
+8. runCleanup handles multiple expired jobs in single cleanup
+9. runCleanup preserves job metadata (status, prompt, callbackUrl, completedAt) when clearing result
+10. start returns a fiber that can be interrupted
+11. Config resultRetentionDays defaults to 7 days
+
+**Repository tests added:**
+1. clearExpiredResults clears results for jobs older than cutoff timestamp
+2. clearExpiredResults does not clear results for jobs newer than cutoff
+3. clearExpiredResults only clears jobs with non-null results
+4. clearExpiredResults returns 0 when no jobs have results to clear
+
+**PRD Status:**
+All features now pass. The CCPhone PRD is **COMPLETE**.
+
+**Notes for next developer:**
+- ResultCleanupService depends on JobRepository and AppConfig - compose layers appropriately
+- Use `ResultCleanupServiceLive.pipe(Layer.provide(JobRepositoryLive), Layer.provide(AppConfigLive))`
+- Call `cleanup.start()` during application startup to begin scheduled cleanup
+- The cleanup fiber should be stored and interrupted during graceful shutdown
+- To test cleanup behavior, use `cleanup.runCleanup()` directly instead of waiting for schedule
+- Override RESULT_RETENTION_DAYS environment variable to change retention period
+- Consider integrating start() call into main.ts for production deployment

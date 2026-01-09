@@ -601,4 +601,135 @@ describe("JobRepository", () => {
       expect(result).toBe(1);
     });
   });
+
+  describe("clearExpiredResults", () => {
+    it("clears results for jobs older than cutoff timestamp", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create a job
+        const job = yield* repo.create({
+          prompt: "Old job",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+
+        // Complete the job with a result
+        yield* repo.setResult(job.id, "This is the result");
+
+        // Get the job to find its completedAt
+        const completedJob = yield* repo.findById(job.id);
+        if (Option.isNone(completedJob)) throw new Error("Job not found");
+
+        // Use a cutoff timestamp in the future to ensure the job is "expired"
+        const cutoffTimestamp = Date.now() + 1000;
+
+        const clearedCount = yield* repo.clearExpiredResults(cutoffTimestamp);
+        const afterCleanup = yield* repo.findById(job.id);
+
+        return { clearedCount, afterCleanup };
+      });
+
+      const { clearedCount, afterCleanup } = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(clearedCount).toBe(1);
+      expect(Option.isSome(afterCleanup)).toBe(true);
+      if (Option.isSome(afterCleanup)) {
+        expect(afterCleanup.value.result).toBeNull();
+        // Status should remain unchanged
+        expect(afterCleanup.value.status).toBe(JobStatus.COMPLETED);
+      }
+    });
+
+    it("does not clear results for jobs newer than cutoff timestamp", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create and complete a job
+        const job = yield* repo.create({
+          prompt: "Recent job",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.setResult(job.id, "Recent result");
+
+        // Use a cutoff timestamp in the past (e.g., 10 days ago)
+        const cutoffTimestamp = Date.now() - 10 * 24 * 60 * 60 * 1000;
+
+        const clearedCount = yield* repo.clearExpiredResults(cutoffTimestamp);
+        const afterCleanup = yield* repo.findById(job.id);
+
+        return { clearedCount, afterCleanup };
+      });
+
+      const { clearedCount, afterCleanup } = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(clearedCount).toBe(0);
+      expect(Option.isSome(afterCleanup)).toBe(true);
+      if (Option.isSome(afterCleanup)) {
+        expect(afterCleanup.value.result).toBe("Recent result");
+      }
+    });
+
+    it("only clears jobs with non-null results", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create a job that failed (has error but no result)
+        const failedJob = yield* repo.create({
+          prompt: "Failed job",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.setError(failedJob.id, "Error message");
+
+        // Create a job with a result
+        const successJob = yield* repo.create({
+          prompt: "Success job",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+        yield* repo.setResult(successJob.id, "Success result");
+
+        // Use a cutoff in the future to include both jobs
+        const cutoffTimestamp = Date.now() + 1000;
+        const clearedCount = yield* repo.clearExpiredResults(cutoffTimestamp);
+
+        return clearedCount;
+      });
+
+      const clearedCount = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      // Only the successful job had a result to clear
+      expect(clearedCount).toBe(1);
+    });
+
+    it("returns 0 when no jobs have results to clear", async () => {
+      const program = Effect.gen(function* () {
+        const repo = yield* JobRepository;
+
+        // Create a queued job (no result)
+        yield* repo.create({
+          prompt: "Queued job",
+          timeoutSeconds: 60,
+          apiKeyId: testApiKeyId,
+        });
+
+        const cutoffTimestamp = Date.now() + 1000;
+        return yield* repo.clearExpiredResults(cutoffTimestamp);
+      });
+
+      const clearedCount = await Effect.runPromise(
+        program.pipe(Effect.provide(testLayer))
+      );
+
+      expect(clearedCount).toBe(0);
+    });
+  });
 });

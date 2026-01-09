@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Option } from "effect";
-import { eq, and, asc, desc, gt, lt, count } from "drizzle-orm";
+import { eq, and, asc, desc, gt, lt, lte, count, isNotNull } from "drizzle-orm";
 import { Db, type DbClient } from "../db/client";
 import { jobs, type JobRecord, type NewJobRecord } from "../db/schema";
 import { JobStatus, type JobId } from "../schemas/job";
@@ -130,6 +130,15 @@ export interface JobRepositoryInterface {
    * Used for backpressure monitoring.
    */
   readonly getQueueDepth: () => Effect.Effect<number, JobRepositoryError>;
+
+  /**
+   * Clear results for jobs completed before the given cutoff timestamp.
+   * Sets result field to null for expired jobs.
+   * Returns the count of jobs whose results were cleared.
+   */
+  readonly clearExpiredResults: (
+    cutoffTimestamp: number
+  ) => Effect.Effect<number, JobRepositoryError>;
 }
 
 /**
@@ -398,6 +407,29 @@ export const JobRepositoryLive = Layer.effect(
           },
           catch: (error) =>
             new JobRepositoryError("Failed to get queue depth", error),
+        }),
+
+      clearExpiredResults: (cutoffTimestamp: number) =>
+        Effect.tryPromise({
+          try: async () => {
+            // Clear results for jobs that:
+            // 1. Have a completed_at timestamp older than the cutoff
+            // 2. Have a non-null result field (no point clearing already-null results)
+            const updated = await db
+              .update(jobs)
+              .set({ result: null })
+              .where(
+                and(
+                  lte(jobs.completedAt, cutoffTimestamp),
+                  isNotNull(jobs.result)
+                )
+              )
+              .returning({ id: jobs.id });
+
+            return updated.length;
+          },
+          catch: (error) =>
+            new JobRepositoryError("Failed to clear expired results", error),
         }),
     };
   })

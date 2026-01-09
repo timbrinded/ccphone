@@ -63,6 +63,7 @@ describe("JobProcessor", () => {
     corsOrigins: "*",
     maxQueueDepth: 1000,
     maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
   };
 
   // Tracking for mock docker service

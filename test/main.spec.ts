@@ -66,6 +66,7 @@ describe("main.ts", () => {
         corsOrigins: "*",
         maxQueueDepth: 1000,
         maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
       });
 
       // Create test layer with our test config
@@ -147,6 +148,7 @@ describe("main.ts", () => {
         corsOrigins: "*",
         maxQueueDepth: 1000,
         maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));
@@ -227,6 +229,7 @@ describe("main.ts", () => {
         corsOrigins: "*",
         maxQueueDepth: 1000,
         maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
       });
 
       const testDbLayer = DbLive.pipe(Layer.provide(testConfigLayer));

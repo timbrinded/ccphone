@@ -541,6 +541,6 @@
       "Test: Create job 10 days ago, run cleanup, verify result deleted",
       "Test: Create job 3 days ago, run cleanup, verify result retained"
     ],
-    "passes": false
+    "passes": true
   }
 ]

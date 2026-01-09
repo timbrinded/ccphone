@@ -99,6 +99,7 @@ describe("POST /api/v1/jobs", () => {
       corsOrigins: "*",
       maxQueueDepth: 1000,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
@@ -400,6 +401,7 @@ describe("GET /api/v1/jobs/:id", () => {
       corsOrigins: "*",
       maxQueueDepth: 1000,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
@@ -725,6 +727,7 @@ describe("GET /api/v1/jobs/:id/result", () => {
       corsOrigins: "*",
       maxQueueDepth: 1000,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
@@ -1137,6 +1140,7 @@ describe("GET /api/v1/jobs", () => {
       corsOrigins: "*",
       maxQueueDepth: 1000,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
@@ -1589,6 +1593,7 @@ describe("DELETE /api/v1/jobs/:id", () => {
       corsOrigins: "*",
       maxQueueDepth: 1000,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
@@ -2032,6 +2037,7 @@ describe("Queue depth and backpressure", () => {
       corsOrigins: "*",
       maxQueueDepth: MAX_QUEUE_DEPTH_FOR_TEST,
       maxResultSize: 10 * 1024 * 1024,
+      resultRetentionDays: 7,
     });
 
     // Build all layers
