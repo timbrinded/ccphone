@@ -296,7 +296,7 @@
       "Test: Submit job with 5s timeout, execution takes 10s, verify TIMED_OUT status",
       "Test: Submit job with 30s timeout, execution completes in 5s, verify COMPLETED"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "performance",

@@ -1384,3 +1384,80 @@ DB_PATH=./app.db bun src/main.ts
 - Prefer `withPermit` over manual `acquire`/`release` for automatic cleanup
 - The semaphore is in-memory - state resets on restart (acceptable for job concurrency)
 - The JobProcessor (when implemented) should use `withPermit` to wrap job execution
+
+---
+
+## 2026-01-09 - JobProcessor Service for Job Execution
+
+### Feature: Build job processor worker with timeout handling
+
+**Files created:**
+- `src/services/job-processor.ts` - JobProcessor Effect.Service with polling, execution, and timeout handling
+- `test/services/job-processor.spec.ts` - Comprehensive test suite (10 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for job-processor module
+
+**Implementation details:**
+- `JobProcessor` is a Context.Tag for dependency injection
+- `JobProcessorLive` is the Layer that orchestrates job execution
+- Key components integrated:
+  - `JobRepository.claimNextQueued()` - Atomically claims jobs from the queue
+  - `ConcurrencySemaphore.withPermit()` - Limits parallel executions to MAX_CONCURRENCY
+  - `DockerService` - Creates/starts/stops containers with security defaults
+  - `RunningJobRegistry` - Tracks job→container mappings for cancellation support
+  - `WebhookService` - Sends completion notifications (fire-and-forget)
+  - `buildClaudeCommand()` - Constructs shell-safe Claude Code CLI commands
+- Methods implemented:
+  - `start()` - Starts the processor, returns Fiber for lifecycle management
+  - `stop(fiber)` - Gracefully stops the processor
+  - `executeJob(job)` - Executes a single job directly (for testing)
+- Execution flow:
+  1. Poll for queued jobs at configurable interval (default 1s)
+  2. Fork job execution to allow parallel processing
+  3. Create Docker container with Claude Code command
+  4. Register job→container in RunningJobRegistry
+  5. Wait for container with `Effect.timeout` based on `job.timeout_seconds`
+  6. On timeout: stop container, set status=TIMED_OUT
+  7. On success: capture stdout, set result
+  8. On failure: capture stderr, set error
+  9. Unregister from RunningJobRegistry
+  10. Send webhook notification
+
+**Design decisions:**
+- Uses Effect's `Schedule.spaced` for polling (non-blocking between polls)
+- Jobs are forked for parallel execution, semaphore controls concurrency
+- Timeout uses `Effect.timeout` with `TimeoutException` handling
+- Container logs are captured before auto-removal completes
+- Webhook is fire-and-forget - never blocks or fails job completion
+
+**Configuration:**
+- `JOB_PROCESSOR_DEFAULTS.pollingIntervalMs` = 1000 (1 second)
+- `JOB_PROCESSOR_DEFAULTS.claudeCodeImage` = "ccphone-claude-code:latest"
+- Concurrency controlled by `MAX_CONCURRENCY` from AppConfig
+
+**Tests verify:**
+1. Job execution sets result on success (exit code 0)
+2. Job execution sets error on failure (non-zero exit code)
+3. Webhook notification sent on completion
+4. Timeout handling sets TIMED_OUT status
+5. Processor starts and processes queued jobs
+6. Concurrency limits are respected
+7. Default configuration values exported
+8. Job unregistered from registry after completion
+
+**Next steps:**
+- Implement container execution with resource limits (performance)
+- Add queue depth monitoring and backpressure (performance)
+- Create Dockerfile for Claude Code execution environment (functional)
+- Implement graceful shutdown with job draining (reliability)
+
+**Notes for next developer:**
+- JobProcessor depends on multiple services - compose layers appropriately
+- Use `processor.start()` to begin job processing, returns Fiber
+- Use `processor.stop(fiber)` for graceful shutdown
+- The processor runs forever until stopped - use in main application entry point
+- For integration, add `JobProcessorLive` to main application layer composition
+- The `executeJob` method is exposed for testing/debugging single jobs
+- Docker image "ccphone-claude-code:latest" must be built before processor can work
+- Container logs are captured immediately after wait - timing is critical with AutoRemove
