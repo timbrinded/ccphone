@@ -1332,3 +1332,55 @@ DB_PATH=./app.db bun src/main.ts
 - The `shellCommand` string is for logging or when running through a shell
 - When building the job processor, use the array form with Docker exec
 - The function is synchronous and has no dependencies - easy to unit test
+
+---
+
+## 2026-01-09 - ConcurrencySemaphore Service for Concurrency Control
+
+### Feature: Implement Semaphore service for concurrency control
+
+**Files created:**
+- `src/services/semaphore.ts` - ConcurrencySemaphore Effect.Service
+- `test/services/semaphore.spec.ts` - Comprehensive test suite (8 tests)
+
+**Files modified:**
+- `src/services/index.ts` - Added export for semaphore module
+
+**Implementation details:**
+- `ConcurrencySemaphore` is a Context.Tag for dependency injection
+- `ConcurrencySemaphoreLive` is the Layer initialized with `MAX_CONCURRENCY` from AppConfig
+- Uses Effect's built-in `Effect.makeSemaphore` for fiber-safe concurrency control
+- Wraps semaphore with a `Ref` to track available permits (Effect.Semaphore doesn't expose a non-blocking query)
+- Methods implemented:
+  - `acquire` - Blocks until a permit is available, then consumes it
+  - `release` - Returns a permit to the pool
+  - `availablePermits` - Returns current available count without blocking
+  - `withPermit(effect)` - RAII-style acquire/release with automatic cleanup on failure
+
+**Design decisions:**
+- Effect's `Semaphore` provides the concurrency primitive, but doesn't expose `availablePermits`
+- We track the count in a separate `Ref` synchronized with take/release operations
+- `withPermit` uses `Effect.ensuring` to guarantee release even on failure/interruption
+- The semaphore is fiber-aware - blocked acquires yield control to other fibers
+
+**Tests verify:**
+1. acquire 5 times succeeds with MAX_CONCURRENCY=5
+2. 6th acquire blocks until release (using Deferred to verify blocking)
+3. availablePermits returns correct count after acquire/release
+4. withPermit automatically acquires and releases permit
+5. withPermit releases permit even on failure
+6. Concurrent executions are limited to maxConcurrency
+7. Uses maxConcurrency from AppConfig
+8. Different concurrency values work correctly (tested with 1)
+
+**Next steps:**
+- Build job processor worker with timeout handling (performance)
+- Implement container execution with resource limits (performance)
+- Add queue depth monitoring and backpressure (performance)
+
+**Notes for next developer:**
+- ConcurrencySemaphore depends on AppConfig - compose: `ConcurrencySemaphoreLive.pipe(Layer.provide(AppConfigLive))`
+- Use `yield* ConcurrencySemaphore` in Effect generators to access the service
+- Prefer `withPermit` over manual `acquire`/`release` for automatic cleanup
+- The semaphore is in-memory - state resets on restart (acceptable for job concurrency)
+- The JobProcessor (when implemented) should use `withPermit` to wrap job execution

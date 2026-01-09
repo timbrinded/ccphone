@@ -283,7 +283,7 @@
       "Test: 6th acquire blocks until release",
       "Test: availablePermits returns correct count"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "performance",
