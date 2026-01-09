@@ -1182,3 +1182,79 @@ The DELETE endpoint needs to stop Docker containers for RUNNING jobs. Since the 
 - `ServicesLayer` is exported for testing or custom composition
 - Health endpoint is basic - comprehensive component health check (database, docker, queue) is a separate PRD item
 - /metrics endpoint not yet implemented (separate observability PRD item)
+
+---
+
+## 2026-01-09 - Main Application Entry Point with Layer Composition
+
+### Feature: Create main application entry point with Layer composition
+
+**Files created:**
+- `src/main.ts` - Main entry point with layer composition, startup tasks, and HTTP server launch
+- `test/main.spec.ts` - Test suite (4 tests)
+
+**Files modified:**
+- `package.json` - Added `start` script: `bun src/main.ts`
+
+**Implementation details:**
+- `src/main.ts` is the canonical entry point for the CCPhone application
+- Layer composition in proper order:
+  1. **ConfigLayer** - Reads from environment variables (DB_PATH, PORT, etc.)
+  2. **DatabaseLayer** - SQLite connection via Db service
+  3. **RepositoriesLayer** - ApiKeyRepository and JobRepository
+  4. **ServicesLayer** - Crypto, RateLimiter, Docker, Registry, Webhook, Startup
+  5. **MiddlewareLayer** - Auth and RateLimit middleware
+- Startup tasks run before HTTP server starts:
+  1. Log configuration values
+  2. Run database migrations via `runMigrations()`
+  3. Recover orphaned RUNNING jobs via `StartupService.recoverOrphanedJobs()`
+- Uses `BunRuntime.runMain()` for fiber-based execution
+- Graceful error handling with stack trace on fatal errors
+
+**Startup sequence:**
+```
+=== CCPhone Starting ===
+Database: ./app.db
+Port: 3000
+Max Concurrency: 5
+Job Timeout: 300s
+
+[Startup] Running database migrations...
+[Startup] Migrations complete
+[Startup] Checking for orphaned jobs...
+[Startup] No orphaned jobs found
+[Startup] Initialization complete
+
+[Server] Starting on http://localhost:3000
+[Server] CORS origins: *
+[Server] Press Ctrl+C to stop
+```
+
+**Tests verify:**
+1. AppLayer provides all required services (Config, Db, Repos, Startup)
+2. runStartupTasks runs migrations and recovers orphaned jobs
+3. Orphaned RUNNING jobs are marked as FAILED with "Process terminated unexpectedly"
+4. `start` script is correctly defined in package.json
+
+**Usage:**
+```bash
+# Run the server
+DB_PATH=./app.db bun start
+
+# Or directly
+DB_PATH=./app.db bun src/main.ts
+```
+
+**Next steps:**
+- Build Claude Code command construction for non-interactive mode (functional)
+- Implement Semaphore service for concurrency control (performance)
+- Build job processor worker with timeout handling (performance)
+
+**Notes for next developer:**
+- `src/main.ts` should be the primary entry point, not `src/server.ts`
+- `src/server.ts` exports HTTP server components for programmatic use
+- The `AppLayer` export can be used for integration testing
+- Startup tasks are idempotent - safe to restart the server at any time
+- Migrations are run synchronously during startup (blocking)
+- Orphaned job recovery happens after migrations, before HTTP serving
+- Use `DB_PATH=./app.db bun start` for local development

@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "start": "bun src/main.ts",
     "ralph": "./scripts/ralph.sh 5",
     "typecheck": "tsgo --extendedDiagnostics --noEmit"
   },

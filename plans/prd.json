@@ -467,7 +467,7 @@
       "Test: npm start launches server successfully",
       "Test: Server responds to /health endpoint"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
