@@ -186,7 +186,7 @@
       "Test: POST invalid prompt (too long) returns 400 Bad Request",
       "Test: POST without authentication returns 401 Unauthorized"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

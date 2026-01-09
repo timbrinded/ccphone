@@ -681,3 +681,71 @@ When the server crashes or is forcefully terminated while jobs are running, thos
 - Use `yield* StartupService` in Effect generators to access the service
 - The recovery is idempotent - safe to call multiple times (no RUNNING jobs = no-op)
 - Consider logging the recovered job count during startup for observability
+
+---
+
+## 2026-01-09 - POST /api/v1/jobs Endpoint
+
+### Feature: Create POST /api/v1/jobs endpoint for job submission
+
+**Files created:**
+- `src/routes/jobs.ts` - HTTP route handler for job submission with authentication and rate limiting
+- `src/routes/index.ts` - Module re-exports
+- `test/routes/jobs.spec.ts` - Test suite (13 tests)
+
+**Dependencies added:**
+- @effect/platform-bun@0.87.0 - Bun runtime support for @effect/platform HTTP server
+
+**Implementation details:**
+- `jobsRouter` exports an HttpRouter with the POST /api/v1/jobs route
+- Request flow:
+  1. Extract Authorization header (Bearer token)
+  2. Authenticate via AuthMiddleware (validates against stored API key hashes)
+  3. Check rate limit via RateLimitMiddleware
+  4. Parse and validate JSON body against JobInput schema
+  5. Create job via JobRepository.create with status=QUEUED
+  6. Return 202 Accepted with { id, status: 'QUEUED' }
+- Error handling converts typed errors to appropriate HTTP responses:
+  - AuthError → 401 Unauthorized (with code: MISSING_HEADER/INVALID_FORMAT/INVALID_KEY)
+  - RateLimitError → 429 Too Many Requests (with Retry-After header)
+  - ParseError/HttpBodyError → 400 Bad Request
+  - JobRepositoryError → 500 Internal Server Error
+- Request body schema validates:
+  - `prompt`: required string, 1-100,000 characters
+  - `timeout_seconds`: optional integer, 10-600 seconds (defaults to 300)
+  - `callback_url`: optional HTTPS URL (http:// rejected)
+
+**Design decisions:**
+- Handler logic separated from HTTP server layer for testability
+- Tests exercise the handler directly without HTTP server overhead
+- Request schema defined inline in jobs.ts (duplicates JobInputSchema constraints)
+  - This allows independent evolution of API contract vs internal validation
+- Default timeout (300s) is applied in handler, not in schema
+
+**Tests verify:**
+1. Valid POST returns job ID with QUEUED status
+2. Prompt exceeding max length returns 400
+3. Missing authentication returns 401 with MISSING_HEADER code
+4. Timeout below minimum (5s) returns 400
+5. HTTP callback URL (not HTTPS) returns 400
+6. Job stored in database with correct fields
+7. Callback URL stored when provided
+8. Custom timeout stored when provided
+9. Default timeout (300) used when not provided
+10. Empty prompt returns 400
+11. Timeout above maximum returns 400
+12. HTTPS callback URL with query params accepted
+13. HTTPS callback URL with port accepted
+
+**Next steps:**
+- Create GET /api/v1/jobs/:id endpoint for job status (functional)
+- Create GET /api/v1/jobs/:id/result endpoint for job output (functional)
+- Set up HTTP server with @effect/platform (functional)
+- Configure Docker container security defaults in DockerService (security)
+
+**Notes for next developer:**
+- The `jobsRouter` needs to be mounted in an HTTP server using `HttpServer.serve(jobsRouter)`
+- All dependencies (AuthMiddleware, RateLimitMiddleware, JobRepository) must be provided via Layer composition
+- The route handler uses `Effect.catchTags` for centralized error handling
+- Tests mock the full authentication/rate-limit/repository stack via Layer.mergeAll
+- HTTP integration tests can be added later using BunHttpServer.layerTest when the full server is set up
