@@ -118,11 +118,25 @@ export const JobProcessorLive = Layer.effect(
       Effect.gen(function* () {
         const { command } = buildClaudeCommand({ prompt: job.prompt });
 
+        // Build environment variables for the container
+        // Pass through Anthropic credentials for Claude Code CLI
+        const containerEnv: Record<string, string> = {};
+        if (process.env.ANTHROPIC_API_KEY) {
+          containerEnv.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+        }
+        if (process.env.ANTHROPIC_AUTH_TOKEN) {
+          containerEnv.ANTHROPIC_AUTH_TOKEN = process.env.ANTHROPIC_AUTH_TOKEN;
+        }
+        if (process.env.ANTHROPIC_BASE_URL) {
+          containerEnv.ANTHROPIC_BASE_URL = process.env.ANTHROPIC_BASE_URL;
+        }
+
         // Create the container with Claude Code command
         const container = yield* docker.createContainer({
           image: processorConfig.claudeCodeImage,
           cmd: command,
           workdir: "/workspace",
+          env: containerEnv,
           labels: {
             "ccphone.job_id": job.id,
           },
