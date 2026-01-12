@@ -1,0 +1,140 @@
+### ============================================================
+### CCPhone Jobs API
+### ============================================================
+### All job endpoints require Bearer token authentication.
+### Set API_KEY in http-client.env.json
+### ============================================================
+
+### -----------------------------------------------------------
+### Submit Job - Basic
+### -----------------------------------------------------------
+POST {{BASE_URL}}/api/v1/jobs
+Authorization: Bearer {{API_KEY}}
+Content-Type: application/json
+
+{
+  "prompt": "Hello, world! Please respond with a greeting."
+}
+
+### -----------------------------------------------------------
+### Submit Job - With Custom Timeout
+### -----------------------------------------------------------
+POST {{BASE_URL}}/api/v1/jobs
+Authorization: Bearer {{API_KEY}}
+Content-Type: application/json
+
+{
+  "prompt": "Analyze this complex problem step by step.",
+  "timeout_seconds": 600
+}
+
+### -----------------------------------------------------------
+### Submit Job - With Callback URL
+### -----------------------------------------------------------
+POST {{BASE_URL}}/api/v1/jobs
+Authorization: Bearer {{API_KEY}}
+Content-Type: application/json
+
+{
+  "prompt": "Process this and notify when done.",
+  "timeout_seconds": 120,
+  "callback_url": "https://webhook.example.com/callback"
+}
+
+### -----------------------------------------------------------
+### Submit Job - Minimal Timeout (10 seconds)
+### -----------------------------------------------------------
+POST {{BASE_URL}}/api/v1/jobs
+Authorization: Bearer {{API_KEY}}
+Content-Type: application/json
+
+{
+  "prompt": "Quick task.",
+  "timeout_seconds": 10
+}
+
+### -----------------------------------------------------------
+### List All Jobs
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (QUEUED)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=QUEUED
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (RUNNING)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=RUNNING
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (COMPLETED)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=COMPLETED
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (FAILED)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=FAILED
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (CANCELLED)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=CANCELLED
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Filter by Status (TIMED_OUT)
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=TIMED_OUT
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - With Custom Limit
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?limit=50
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - With Pagination Cursor
+### Replace <cursor> with actual cursor from previous response
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?cursor=<cursor>&limit=20
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### List Jobs - Combined Filters
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs?status=COMPLETED&limit=10
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### Get Job Status
+### Replace <job-id> with actual UUID
+### -----------------------------------------------------------
+@jobId = db68c7f8-3ac0-4397-942c-ff4ef43ee76e
+
+GET {{BASE_URL}}/api/v1/jobs/{{jobId}}
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### Get Job Result
+### Replace jobId variable above with actual UUID
+### Only works for COMPLETED jobs
+### -----------------------------------------------------------
+GET {{BASE_URL}}/api/v1/jobs/{{jobId}}/result
+Authorization: Bearer {{API_KEY}}
+
+### -----------------------------------------------------------
+### Cancel Job
+### Replace jobId variable above with actual UUID
+### Only works for QUEUED or RUNNING jobs
+### -----------------------------------------------------------
+DELETE {{BASE_URL}}/api/v1/jobs/{{jobId}}
+Authorization: Bearer {{API_KEY}}

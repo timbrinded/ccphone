@@ -1,0 +1,20 @@
+{
+  "rest-client.environmentVariables": {
+    "$shared": {},
+    "dev": {
+      "API_KEY": "KaHZMrmDkCsAuzvTdjATo4XN8iwHMjn8",
+      "BASE_URL": "http://localhost:3000",
+      "DB_PATH": "/tmp/timbo.db"
+    },
+    "staging": {
+      "API_KEY": "your-staging-api-key-here",
+      "BASE_URL": "https://staging.example.com",
+      "DB_PATH": "/var/data/ccphone.db"
+    },
+    "prod": {
+      "API_KEY": "your-production-api-key-here",
+      "BASE_URL": "https://api.example.com",
+      "DB_PATH": "/var/data/ccphone.db"
+    }
+  }
+}

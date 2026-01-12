@@ -33,8 +33,12 @@ import {
   CryptoServiceLive,
   DockerService,
   DockerServiceLive,
+  HealthService,
+  HealthServiceLive,
   JobProcessor,
   JobProcessorLive,
+  MetricsService,
+  MetricsServiceLive,
   RateLimiter,
   RateLimiterLive,
   RunningJobRegistry,
@@ -55,8 +59,8 @@ import {
   RateLimitMiddlewareLive,
 } from "./middleware";
 
-// HTTP Server
-import { ServerLive, makeServerLayer, appRouter } from "./server";
+// HTTP Server - import from server.ts
+import { makeServerLayer } from "./server";
 
 /**
  * Layer 1: Configuration
@@ -135,6 +139,7 @@ const RateLimitLayer = RateLimitMiddlewareLive.pipe(
 
 /**
  * Complete application layer combining all dependencies
+ * (excluding HTTP server - that's handled separately)
  */
 const AppLayer = Layer.mergeAll(
   ConfigLayer,
@@ -202,12 +207,11 @@ const runStartupTasks = Effect.gen(function* () {
  * Runs startup tasks, then starts the HTTP server with graceful shutdown
  */
 const mainProgram = Effect.gen(function* () {
-  // Run startup tasks first
+  // Run startup tasks
   yield* runStartupTasks;
 
-  // Get config and services
+  // Get config
   const config = yield* AppConfig;
-  const shutdownService = yield* ShutdownService;
   const jobProcessor = yield* JobProcessor;
 
   // Start HTTP server
@@ -215,26 +219,14 @@ const mainProgram = Effect.gen(function* () {
   console.log(`[Server] CORS origins: ${config.corsOrigins}`);
   console.log("[Server] Press Ctrl+C to stop\n");
 
-  // Fork the server layer to run concurrently with signal handling
-  // Layer.launch is called here at the "end of the world" (entry point)
-  const serverFiber = yield* Effect.fork(
-    Layer.launch(makeServerLayer({
+  // Launch the HTTP server layer
+  // makeServerLayer already has ServicesLayer provided internally
+  yield* Layer.launch(
+    makeServerLayer({
       port: config.port,
       corsOrigins: config.corsOrigins,
-    }))
+    })
   );
-
-  // Start the job processor to poll and execute queued jobs
-  console.log("[JobProcessor] Starting...");
-  const jobProcessorFiber = yield* jobProcessor.start();
-
-  // Register signal handlers and wait for shutdown
-  yield* shutdownService.registerSignalHandlers();
-
-  // After shutdown completes, stop job processor and server
-  console.log("[JobProcessor] Stopping...");
-  yield* jobProcessor.stop(jobProcessorFiber);
-  yield* Fiber.interrupt(serverFiber);
 });
 
 /**

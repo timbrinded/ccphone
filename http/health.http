@@ -1,0 +1,18 @@
+### ============================================================
+### CCPhone Health & Metrics Endpoints
+### ============================================================
+### These endpoints do NOT require authentication
+### ============================================================
+
+### -----------------------------------------------------------
+### Health Check
+### Returns overall system health status
+### Response: 200 OK if healthy, 503 if unhealthy
+### -----------------------------------------------------------
+GET {{BASE_URL}}/health
+
+### -----------------------------------------------------------
+### Prometheus Metrics
+### Returns metrics in Prometheus exposition format
+### -----------------------------------------------------------
+GET {{BASE_URL}}/metrics
